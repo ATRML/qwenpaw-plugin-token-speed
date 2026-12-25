@@ -11,9 +11,9 @@
 - **分段明细与折线图**：语义分段展示每段速度曲线，峰值与均值一目了然；生成中另有实时速度 sparkline 与燃烧率（credits/min、$/min 或 ¥/h）。
 - **多 provider 通用计价**：内置 OpenAI / Anthropic / Google Gemini 美元刊例价（标准档，含长上下文输入阶梯），按 provider/端点自动识别渠道；美元、人民币、Credits、套餐额度四种货币分桶统计、互不混算。未识别渠道只报 token、不猜金额。
 - **用量与计费**：本轮输出 tokens、费用估算，严格区分前端观测估算（带 ≈）与后端官方用量。
-- **阿里云百炼 Token Plan**：credits 计价（`credits/万tok` 的数值 = 官方刊例价 `元/百万tok`，1 credit = 0.01 元刊例价），含输入 token 阶梯计价、北京 22–08 点官方夜间折扣、`qwen4-max-preview` 预览期折扣、auto 路由参考区间；Credits 三分量分解（输入/缓存/输出）+ 刊例价折算 + 按套餐档位摊销。
-- **百炼按量付费 / DeepSeek 官方**：人民币刊例价计价，DeepSeek 系模型分忙/闲时（忙 08:00–22:00 北京）。
-- **今日消耗账本**：本地滚动流水聚合今日回合/输出/美元/人民币/credits/额度与 Top3 模型，刷新恢复不重复计账。套餐摊销按需开启（默认收起，不订阅不打扰）。
+- **按渠道显示**。只有能确认渠道、模型和单价时才显示金额。无价目时保留速度、用量、耗时和分段。
+- **百炼 Token Plan**。仅当前回合使用中国内地 Token Plan 时显示 Credits、折扣和构成。套餐摊销默认收起，按常规月费和月额度估算。
+- **今日消耗**。面板只汇总当前渠道，按浏览器本地日期统计，最多保留最近 300 条流水。
 - **会话切换恢复**：切换会话后可恢复当前轮统计；页面刷新后能识别"中途接入"的回合。
 - **防御性统计口径**：工具调用参数计入输出、批量冲刷（flush）剔除、静默补发识别、过期纪元流主动 cancel。
 
@@ -68,7 +68,7 @@ npm run verify     # lint + typecheck + build + 语法校验 + 全部测试
 
 ## 计价来源
 
-美元刊例价（标准档快照 2026-11-21，调价时以官方实时页为准，可经覆盖层修正）：
+美元刊例价（标准档快照 2026-12-25，调价时以官方实时页为准，可经覆盖层修正）：
 
 - OpenAI：<https://platform.openai.com/docs/pricing>
 - Anthropic：<https://docs.anthropic.com/en/docs/about-claude/pricing>
@@ -82,7 +82,17 @@ npm run verify     # lint + typecheck + build + 语法校验 + 全部测试
 - Token Plan 个人版概述：<https://help.aliyun.com/zh/model-studio/token-plan-personal-overview>
 - 模型计费：<https://help.aliyun.com/zh/model-studio/model-pricing>
 
-换算关系：`credits/万tok` 的数值等于刊例价 `元/百万tok`（1 credit = 0.01 元刊例价）。夜间折扣与阶梯计价按官方口径实现，测试用显式 UTC 时间常量对拍，与运行时时区无关。
+- [百炼缓存费率](https://help.aliyun.com/zh/model-studio/context-cache)与[模型更新记录](https://help.aliyun.com/zh/model-studio/token-plan-product-updates)
+- [方舟个人版文本系数](https://console.volcengine.com/ark/region%3Acn-beijing/docs/agent-plan-personal-afp-credits-billing-rules)与[限时活动](https://console.volcengine.com/ark/region%3Acn-beijing/docs/agent-plan-personal-model-discount)
+- [DeepSeek 直连价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+
+### 估算范围
+
+- 百炼中国内地按北京刊例价和官方用量示例估算。每万 token 的 Credits 数值取每百万 token 的刊例价（元），再应用折扣。实际抵扣以控制台为准。
+- 千问 3.8 Max、Flash 的套餐夜间折扣为北京时间 22:00 至次日 08:00 四折。Qwen4 Max 预览别名自 2026-11-25 10:00 按正式版计价。
+- DeepSeek 直连和百炼指定峰谷型号按北京时间周一至周五 09:00–12:00、14:00–18:00 计高峰，其余时间半价。周末和放假日按闲时估算，内置[2026 年](https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html)和[2027 年](https://www.forestry.gov.cn/lyj/1/szxx/20261105/695102.html)放假安排，后续年份需更新。
+- 方舟按 Agent Plan 个人版文本规则计算。活动按北京时间到期，Auto 仅在有固定系数时显示用量抵扣。企业共享包、音视频、缓存写入附加费、工具调用费不在计算范围内。
+- 价格表核对日期为 2026-12-25。历史恢复用回合完成时间匹配已收录的活动和时段，未保存所有旧价。宿主只提供整轮用量时，阶梯按整轮输入估算，多次请求合并可能影响精度。
 
 ## 自定义计价
 
@@ -113,7 +123,7 @@ localStorage.setItem("qp_token_speed_pricing", JSON.stringify({
 ```
 
 - 未配置价表的渠道只报 token 不报金额（不猜数）；配置后详情面板自动显示费用/套餐抵扣。
-- 覆盖层解析失败或结构不对时整份忽略（`console.warn`），内置价目原样生效，绝不崩面板。
+- 覆盖层 JSON 无法解析时忽略整份，价目字段无效时跳过对应表。
 - 删除该 `localStorage` 键即恢复内置价目。
 
 ## 隐私

@@ -5,7 +5,7 @@ import { renderer } from "./renderer.js";
 import { measuredSegTokens, getActiveStream } from "./state.js";
 import { now, fmtNum, fmtSpeed, fmtSec, fmtMs, fmtMoney, fmtPlan, fmtCredits, creditsToCny, fmtAge, rebillNote, escHtml } from "./utils.js";
 import { TP_PLANS } from "./pricing-data.js";
-import { priceTableFor, isPeakHour, fmtPlanRange, ALIAS_TIP, moneyFields } from "./pricing.js";
+import { priceTableFor, isPeakHour, moneyFields } from "./pricing.js";
 import { channelOf, burnRateOf, observedWaitMs } from "./metrics.js";
 import { getSessionId } from "./session.js";
 import { loadLastResult } from "./persistence.js";
@@ -81,7 +81,7 @@ export function buildSparkline(hist) {
     '<path d="' + d + '" fill="none" stroke="#7fe7c4" stroke-width="1.5"/></svg>';
 }
 
-// 计费 hero 卡：credits 金 / 人民币青 / 套餐蓝；算不出钱给"—"与原因（不猜）
+// 计费 hero 卡：credits 金 / 人民币青 / 套餐蓝；无价目时省去整卡
 export function billingCardHtml(r) {
   var label, num, cap, cls = "";
   if (r.cost != null && r.costUnit === "credits") {
@@ -107,35 +107,22 @@ export function billingCardHtml(r) {
     cap = escHtml(channelLabel(r.channel));
     if (r.channel === "deepseek") {
       var t = priceTableFor(r.model);
-      if (t) cap += ' · ' + (isPeakHour(t) ? '尖峰时段' : '低谷时段');
+      if (t) cap += ' · ' + (isPeakHour(t, r.ts || Date.now()) ? '尖峰时段' : '低谷时段');
     }
   } else if (r.afp != null && r.afp > 0) {
     label = '套餐抵扣';
     num = fmtPlan(r.afp) + '<small>额度</small>';
     cap = '系数计费 · ' + escHtml(channelLabel(r.channel));
-  } else if (r.coefRange && r.afpLo != null) {
-    label = '套餐抵扣 · 参考';
-    num = fmtPlanRange({ lo: r.afpLo, hi: r.afpHi }) + '<small>额度</small>';
-    cap = 'Auto 路由 · 活动期外参考区间';
-  } else if (r.tpRange && r.tpLo != null) {
-    cls = " credits";
-    label = 'Credits · 参考';
-    num = fmtCredits(r.tpLo) + '~' + fmtCredits(r.tpHi) + '<small>credits</small>';
-    cap = 'auto 路由 · 全表当前时刻区间';
-  } else {
-    label = '计费';
-    num = '—';
-    cap = r.coefMissing ? '系数未知' : r.priceMissing ? '无价表' : '渠道未识别';
-  }
-  return '<div class="qp-d-card bill' + cls + '"><div class="qp-d-label">' + label + '</div><div class="qp-d-number">' + num + '</div><div class="qp-d-caption">' + cap + '</div></div>';
+  } else return "";
+  return '<div class="qp-d-card bill' + cls + '" title="' + escHtml(channelTip(r.channel, r.provider)) + '"><div class="qp-d-label">' + label + '</div><div class="qp-d-number">' + num + '</div><div class="qp-d-caption">' + cap + '</div></div>';
 }
 
 // Credits 三分量分解条（输入/缓存/输出），阶梯/估算/折扣口径全部标注
 export function tpBreakdownHtml(r) {
-  if (!r.tp) return "";
+  if (r.channel !== "tokenplan" || !r.tp) return "";
   var t = r.tp, sum = Math.max(t.input + t.cache + t.output, 1e-9);
   function bar(label, v, cls) {
-    var pct = Math.max(2, Math.round(v / sum * 100));
+    var pct = v > 0 ? Math.max(2, Math.round(v / sum * 100)) : 0;
     return '<div class="qp-tp-row"><span class="qp-tp-l">' + label + '</span><span class="qp-tp-track"><span class="qp-tp-fill ' + cls + '" style="width:' + pct + '%"></span></span><span class="qp-tp-v">' + fmtCredits(v) + '</span></div>';
   }
   var notes = [];
@@ -152,16 +139,17 @@ function tpTierPref() { try { return localStorage.getItem("qp_token_speed_tp_tie
 // 摊销按需开启（默认收起）：消耗 credits ≠ 付了月费——免费额度/试用/赠送 credits 的人并不订阅。
 // 不主动开启就不显示档位选择、也不摊销，避免给不付费的人算一个无中生有的订阅成本。
 function amortOn() { try { return localStorage.getItem("qp_token_speed_amort_on") === "1"; } catch (e) { return false; } }
-export function ledgerHtml() {
-  var s = ledgerToday();
+export function ledgerHtml(channel) {
+  if (!channel) return "";
+  var s = ledgerToday(channel === "afp" ? "plan" : channel);
   if (!s.turns) return "";
   var parts = ['<span>' + s.turns + ' 回合</span>', '<span>输出 ' + fmtNum(s.out) + ' tok</span>'];
-  if (s.credits > 0) parts.push('<span class="qp-lg-cr">◈ ' + fmtCredits(s.credits) + ' credits</span>');
+  if (channel === "tokenplan" && s.credits > 0) parts.push('<span class="qp-lg-cr">◈ ' + fmtCredits(s.credits) + ' credits</span>');
   if (s.cny > 0) parts.push('<span class="qp-lg-cny">' + fmtMoney(s.cny, '¥') + '</span>');
   if (s.usd > 0) parts.push('<span class="qp-lg-usd">' + fmtMoney(s.usd, '$') + '</span>');
   if (s.plan > 0) parts.push('<span class="qp-lg-plan">▣ ' + fmtPlan(s.plan) + ' 额度</span>');
   var tierSel = "";
-  if (s.credits > 0) {
+  if (channel === "tokenplan" && s.credits > 0) {
     if (amortOn()) {
       var cur = tpTierPref(), plan = null, i;
       for (i = 0; i < TP_PLANS.length; i++) if (TP_PLANS[i].id === cur) plan = TP_PLANS[i];
@@ -182,7 +170,7 @@ export function ledgerHtml() {
     var b = s.byModel[m];
     return '<span class="qp-lg-m" title="' + b.turns + ' 回合 · 输出 ' + Math.round(b.out) + ' tok">' + escHtml(m) + ' · ' + fmtNum(b.out) + '</span>';
   }).join("");
-  return '<div class="qp-d-section">今日消耗<small>本地账本 · 仅本机统计</small>' + tierSel + '</div><div class="qp-lg"><div class="qp-lg-sum">' + parts.join('') + '</div>' +
+  return '<div class="qp-d-section">今日消耗<small>当前渠道 · 本机</small>' + tierSel + '</div><div class="qp-lg"><div class="qp-lg-sum">' + parts.join('') + '</div>' +
     (mhtml ? '<div class="qp-lg-models">' + mhtml + '</div>' : '') + '</div>';
 }
 
@@ -205,34 +193,28 @@ export function buildDetailHead(r) {
   if (!running && r.status !== DONE) note += '<div class="qp-d-note">' + escHtml(r.errMsg || info.tip) + '</div>';
   var usage = row("输入用量", r.promptTokens != null ? fmtNum(r.promptTokens) + " tok" : "—", "后端记录的本轮累计输入用量，可能包含多次工具续轮") +
     row("输入 + 输出", r.total ? fmtNum(r.total) + " tok" : "—", "后端本轮累计总用量，不等于新增输出量") +
-    row("工具参数 · 含在输出内", r.toolTokens > 0 ? "≈" + fmtNum(r.toolTokens) + " tok" : "—", "工具参数是输出的一部分；拆分量为校准后的估算，不与输出总量重复相加") +
-    row("缓存命中 · 含在输入内", r.cacheHit > 0 ? fmtNum(r.cacheHit) + " tok" : "—");
-  if (r.afp != null && r.afp > 0) usage += row("套餐抵扣", fmtPlan(r.afp) + " 额度", channelTip(r.channel, r.provider)) + row("其中缓存重计", rebillNote(r.channel, r.cacheHit, r.model).replace(/[（）]/g, '').replace('缓存重计 ', '') || "—");
-  if (r.cost != null) usage += r.costUnit === "plan"
-    ? row("套餐抵扣", fmtMoney(r.cost, "") + " 额度", channelTip(r.channel, r.provider))
-    : r.costUnit === "credits"
-      ? row("Credits 消耗", fmtCredits(r.cost) + " credits", channelTip(r.channel, r.provider))
-      : r.costUnit === "usd"
-        ? row("费用", fmtMoney(r.cost, "$"), channelTip(r.channel, r.provider))
-        : row("费用", fmtMoney(r.cost, "¥"), channelTip(r.channel, r.provider));
-  if (r.coefRange && r.afpLo != null) usage += row("套餐抵扣 · 参考", fmtPlanRange({lo:r.afpLo,hi:r.afpHi}), ALIAS_TIP);
-  if (r.tpRange && r.tpLo != null) usage += row("Credits · 参考", fmtCredits(r.tpLo) + "~" + fmtCredits(r.tpHi) + " credits", "auto 智能路由底层模型不定，按全表当前时刻给参考区间");
-  if (r.coefMissing || r.priceMissing || !r.channel) usage += row("计费", r.coefMissing ? "系数未知" : r.priceMissing ? "无价表" : "渠道未识别", channelTip(r.channel,r.provider));
+    (r.toolTokens > 0 ? row("工具参数 · 含在输出内", "≈" + fmtNum(r.toolTokens) + " tok") : "") +
+    (r.cacheHit > 0 ? row("缓存命中 · 含在输入内", fmtNum(r.cacheHit) + " tok") : "");
+  if (r.afp > 0 && r.cacheHit > 0) {
+    var rebill = rebillNote(r.channel, r.cacheHit, r.model, r.ts || Date.now());
+    if (rebill) usage += row("缓存抵扣", rebill.replace(/[（）]/g, "").replace("缓存重计 ", "") + " 额度");
+  }
+  var bill = billingCardHtml(r);
   var observed = !r.historyOnly && speed > 0;
   var speedNote = r.historyOnly ? "历史仅恢复用量，未观测生成速度" : r.attached ? "仅统计接入后有效生成，回放不计速" : "排除首字、工具等待及缓冲冲刷";
   // 燃烧率 caption：当前速度下每分钟烧多少（只算输出侧）
   var burnHtml = "";
-  if (running && r.burnRate && r.burnRate.value > 0) {
+  if (bill && running && r.burnRate && r.burnRate.value > 0) {
     burnHtml = '<div class="qp-d-burn">燃烧率 ≈' + (r.burnRate.unit === "credits/min" ? fmtCredits(r.burnRate.value) + ' credits/min' : r.burnRate.unit === "usd/min" ? fmtMoney(r.burnRate.value, '$') + '/min' : fmtMoney(r.burnRate.value, '¥') + '/h') + '</div>';
   }
   var sparkHtml = running ? buildSparkline(r.speedHist) : "";
-  var html = '<div class="qp-d-title"><div><div class="qp-d-eyebrow">TOKEN SPEED</div><div class="qp-d-heading" id="qp-d-heading">本轮生成概览</div><div class="qp-d-meta">' + escHtml(r.model || "未知模型") + (r.aliasModel ? " · Auto" : "") + ' · ' + channelLabel(r.channel) + (fmtAge(r) ? ' · ' + fmtAge(r) : '') + '</div></div><div class="qp-d-tools"><span class="qp-d-badge ' + escHtml(r.status) + '" title="' + escHtml(info.tip) + '">' + info.text + '</span><button type="button" class="qp-d-close" id="qp-d-close" aria-label="关闭生成详情">×</button></div></div>' + note +
-    '<div class="qp-d-hero"><div class="qp-d-card speed"><div class="qp-d-label">' + (running ? '实时生成速度' : '有效生成速度') + '<span class="qp-d-tag">' + (r.historyOnly ? '未观测' : '观测估算') + '</span></div><div class="qp-d-number">' + (observed ? fmtSpeed(speed) : '—') + '<small>tok/s</small></div>' + sparkHtml + '<div class="qp-d-caption">' + speedNote + '</div>' + burnHtml + '</div><div class="qp-d-card"><div class="qp-d-label">本轮输出<span class="qp-d-tag">' + (estimated ? '估算' : '后端用量') + '</span></div><div class="qp-d-number" title="' + Math.round(total).toLocaleString('zh-CN') + ' tok">' + (estimated ? '≈' : '') + fmtNum(total) + '<small>tok</small></div><div class="qp-d-caption">含正文、思考与工具参数</div></div>' + billingCardHtml(r) + '</div>' +
+  var html = '<div class="qp-d-title"><div><div class="qp-d-eyebrow">TOKEN SPEED</div><div class="qp-d-heading" id="qp-d-heading">本轮生成概览</div><div class="qp-d-meta">' + escHtml(r.model || "未知模型") + (bill && r.aliasModel && r.model !== 'auto' ? ' · Auto' : '') + (bill ? ' · ' + channelLabel(r.channel) : '') + (fmtAge(r) ? ' · ' + fmtAge(r) : '') + '</div></div><div class="qp-d-tools"><span class="qp-d-badge ' + escHtml(r.status) + '" title="' + escHtml(info.tip) + '">' + info.text + '</span><button type="button" class="qp-d-close" id="qp-d-close" aria-label="关闭生成详情">×</button></div></div>' + note +
+    '<div class="qp-d-hero' + (bill ? '' : ' compact') + '"><div class="qp-d-card speed"><div class="qp-d-label">' + (running ? '实时生成速度' : '有效生成速度') + '<span class="qp-d-tag">' + (r.historyOnly ? '未观测' : '观测估算') + '</span></div><div class="qp-d-number">' + (observed ? fmtSpeed(speed) : '—') + '<small>tok/s</small></div>' + sparkHtml + '<div class="qp-d-caption">' + speedNote + '</div>' + burnHtml + '</div><div class="qp-d-card"><div class="qp-d-label">本轮输出<span class="qp-d-tag">' + (estimated ? '估算' : '后端用量') + '</span></div><div class="qp-d-number" title="' + Math.round(total).toLocaleString('zh-CN') + ' tok">' + (estimated ? '≈' : '') + fmtNum(total) + '<small>tok</small></div><div class="qp-d-caption">含正文、思考与工具参数</div></div>' + bill + '</div>' +
     '<div class="qp-d-timings">' + time("首字等待", r.attached || r.historyOnly ? '—' : fmtMs(r.ttft), "从提交请求到首个输出到达") +
     time("工具 / 空闲等待", waitValue(r.pauseSec), "已观测工具执行与段间空闲等待") + time("工具后模型等待", waitValue(r.modelWaitSec), "工具结束到下一次正文或思考到达，单列记录") +
     time(r.originKnown === false ? "接入后观察" : "总耗时", r.secondsKnown === false || r.seconds == null ? '—' : fmtSec(r.seconds), "从请求开始到结束；中途接入时为已观测时长") + '</div>' +
-    '<div class="qp-d-section">用量与计费<small>拆分项已包含在总量内</small></div><div class="qp-d-usage">' + usage + '</div>' +
-    tpBreakdownHtml(r) + ledgerHtml() +
+    '<div class="qp-d-section">' + (bill ? '用量与计费' : '用量') + '<small>拆分项已包含在总量内</small></div><div class="qp-d-usage">' + usage + '</div>' +
+    (bill ? tpBreakdownHtml(r) + ledgerHtml(r.channel) : "") +
     '<div class="qp-d-explain">' + (estimated ? '≈ 表示估算。输出总量在后端用量到达后校准；速度与输出拆分仍为观测估算。' : '输出总量取后端用量；带 ≈ 的速度与拆分项为观测估算。') + '</div>';
   if (!r.historyOnly) html += '<div class="qp-d-section">生成分段<small title="' + escHtml(AVG_TIP) + '">' + segs.length + ' 段' + (r.peak > 0 ? ' · 峰值 ' + fmtSpeed(r.peak) + ' tok/s' : '') + (r.avg > 0 ? ' · 全程均速 ' + fmtSpeed(r.avg) + ' tok/s' : '') + '</small></div><div class="qp-d-chart">' + buildDetailChart(segs) + '</div>';
   if (segs.length) html += '<div class="qp-d-segtitle"><span>分段</span><span>输出量 ≈</span><span>有效时长</span><span>生成速度 ≈</span></div>';
@@ -324,14 +306,8 @@ export function liveSnapshot(st) {
     coefMissing: _money.coefMissing,
     priceMissing: _money.priceMissing,
     aliasModel: _money.aliasModel,
-    afpLo: _money.afpLo,
-    afpHi: _money.afpHi,
-    coefRange: _money.coefRange,
-    // TokenPlan 明细 / auto 区间 / 燃烧率 / sparkline 采样
+    // TokenPlan 明细 / 燃烧率 / sparkline 采样
     tp: _money.tp,
-    tpLo: _money.tpLo,
-    tpHi: _money.tpHi,
-    tpRange: _money.tpRange,
     burnRate: burnRateOf(_ch, st.model, st.lastSpeed || 0, st.promptTokens),
     speedHist: st.speedHist ? st.speedHist.slice() : [],
     // 不变量——峰值不可能低于平均（与 endTurn 同款兜底；此处 avg/peak 同为 wall-clock 口径）
@@ -389,8 +365,10 @@ function paintDetail(p, snap, live) {
   var headEl = p.querySelector(".qp-d-head");
   if (headEl) headEl.innerHTML = buildDetailHead(snap);
   bindDetailClose(p);   // head 换 innerHTML 后关闭按钮是新节点，得重新绑
-  bindTierSelect();     // 档位选择同理
-  bindAmortToggle();    // 摊销按需开关同理
+  if (snap.channel === "tokenplan") {
+    bindTierSelect();
+    bindAmortToggle();
+  }
   var box = p.querySelector(".qp-d-segs");
   if (box) syncSegs(box, snap.segments || [], !!live);
   p.scrollTop = top;

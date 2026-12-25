@@ -4,7 +4,6 @@
 import { BAR_ID, DONE, RENDER_MIN_GAP } from "./constants.js";
 import { renderer } from "./renderer.js";
 import { now, fmtNum, fmtSpeed, fmtSec, fmtMs, fmtMoney, fmtPlan, fmtCredits, creditsToCny, escHtml } from "./utils.js";
-import { fmtPlanRange } from "./pricing.js";
 import { getSessionId } from "./session.js";
 
 // 中途接入口径说明只留在 hover title 里；条上与面板上的正文一律压到最短
@@ -30,16 +29,11 @@ export function channelLabel(ch) {
 }
 export function channelTip(ch, provider) {
   var head = "计费渠道：" + channelLabel(ch) + (provider ? "（" + provider + "）" : "") + "。";
-  if (ch === "plan" || ch === "afp") return head + "走套餐（Agent Plan）渠道，按套餐额度抵扣——同一个模型名在按量渠道是人民币计费，两边计费方式互斥，所以只能按渠道判";
-  if (ch === "coding") return head + "走 Coding Plan 渠道（地址 /api/coding/v3 或 coding.dashscope.aliyuncs.com），按请求次数计、不是 token/额度，个人版无公开用量 API → 本插件只报 token，不报金额";
-  if (ch === "deepseek") return head + "走 DeepSeek 官方 API，按人民币计价（尖峰/低谷单价不同）";
-  if (ch === "tokenplan") return head + "走阿里云百炼 Token Plan，按 Credits 抵扣：credits/万tok 的数值 = 官方刊例价 元/百万tok（1 credit = 0.01 元刊例价）。北京时间 22:00–08:00 部分模型享官方夜间折扣（qwen3.8 系 4 折 / deepseek-v4 系 5 折），qwen4-max-preview 预览期另有 2 折；plus/flash 系按输入 token 阶梯计价";
-  if (ch === "dashscope") return head + "走阿里云百炼按量付费，人民币刊例价计价（DeepSeek 系模型分忙/闲时，忙 08:00–22:00 北京）；与 Token Plan 的 Credits 额度相互独立、不互通";
-  if (ch === "openai") return head + "走 OpenAI 官方 API，按美元刊例价计价（标准档；gpt-5.4 等 >272K 长上下文输入/输出阶梯加价）。金额为刊例价快照，以官方实时页为准，可经覆盖层修正";
-  if (ch === "anthropic") return head + "走 Anthropic 官方 API，按美元刊例价计价（缓存命中按输入价 1 折估）。金额为刊例价快照，以官方实时页为准，可经覆盖层修正";
-  if (ch === "google") return head + "走 Google Gemini API，按美元刊例价计价（Pro 系 >200K 输入阶梯加价）。金额为刊例价快照，以官方实时页为准，可经覆盖层修正";
-  if (ch === "other") return head + "不是套餐/DeepSeek 官方这类内置价目渠道，本插件没有该渠道价表 → 只报 token，不报金额（可在覆盖层配 generic 价目）";
-  return head + "拿不到 provider 信息（usage.provider_id 为空、/api/models/active 也读不到）→ 只报 token，不报金额。宁可空着，也不按模型名猜一个错数";
+  if (ch === "plan" || ch === "afp") return head + "按个人版文本系数计算。";
+  if (ch === "tokenplan") return head + "按北京刊例价估算 Credits。千问 3.8 Max、Flash 夜间四折，部分 DeepSeek 模型空闲时段五折。";
+  if (ch === "deepseek" || ch === "dashscope") return head + "峰谷模型按北京时间计价，高峰为非节假日周一至周五 9–12 点和 14–18 点。";
+  if (ch === "openai" || ch === "anthropic" || ch === "google") return head + "按标准档美元刊例价估算，仅计文本输入、缓存读取和输出。";
+  return head;
 }
 
 // 状态文案 + hover 说明（过去"莫名其妙的出错"就是这里看不见原因）
@@ -86,12 +80,6 @@ export function costChipHtml(r) {
   }
   if (r.afp != null && r.afp > 0) {
     return '<span class="qp-ts-item qp-ts-cost plan" title="套餐抵扣 ' + escHtml(fmtPlan(r.afp)) + ' 额度"><span class="qp-ts-val">▣ ' + fmtPlan(r.afp) + '</span></span>';
-  }
-  if (r.coefRange && r.afpLo != null) {
-    return '<span class="qp-ts-item qp-ts-cost plan" title="Auto 路由活动期外：套餐抵扣参考区间"><span class="qp-ts-val">▣ ' + fmtPlanRange({ lo: r.afpLo, hi: r.afpHi }) + '</span></span>';
-  }
-  if (r.tpRange && r.tpLo != null) {
-    return '<span class="qp-ts-item qp-ts-cost credits" title="auto 路由：全表当前时刻 Credits 参考区间"><span class="qp-ts-val">◈ ' + fmtCredits(r.tpLo) + '~' + fmtCredits(r.tpHi) + '</span></span>';
   }
   return "";
 }

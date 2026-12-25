@@ -7,7 +7,7 @@ var LEDGER_MAX = 300;
 export function loadLedger() {
   try {
     var a = JSON.parse(localStorage.getItem(LEDGER_KEY) || "[]");
-    return Array.isArray(a) ? a : [];
+    return Array.isArray(a) ? a.filter(e => e && typeof e === "object") : [];
   } catch (e) {
     return [];
   }
@@ -34,10 +34,10 @@ function ledgerEntryOf(sid, r) {
     credits: r.costUnit === "credits" ? r.cost : null,
     cny: r.costUnit === "cny" ? r.cost : null,
     usd: r.costUnit === "usd" ? r.cost : null,
-    plan: r.afp != null ? r.afp : null
+    plan: r.costUnit === "plan" ? r.cost : (r.afp ?? null)
   };
 }
-export function appendLedger(sid, r) {
+export function appendLedger(sid, r, previousId = "") {
   if (!r || !(r.outputTokens > 0)) return; // 零产出的错误/刷新中止不入账
   var a = loadLedger();
   // turnKey（后端 original_id）优先：历史恢复的 display message.id 每次 fetch 都变，
@@ -46,7 +46,7 @@ export function appendLedger(sid, r) {
   var hit = -1;
   for (var i = a.length - 1; i >= 0; i--) {
     var k = (a[i].sid || "") + "|" + (a[i].mid || "ts:" + (a[i].ts || 0));
-    if (k === key) {
+    if (k === key || (previousId && a[i].sid === sid && (a[i].mid || "ts:" + a[i].ts) === previousId)) {
       hit = i;
       break;
     }
@@ -58,15 +58,16 @@ export function appendLedger(sid, r) {
   saveLedger(a);
 }
 // 今日聚合（本地零点起）：{turns, out, credits, cny, plan, byModel}
-export function ledgerToday() {
+export function ledgerToday(channel = null) {
   var d = new Date();
   d.setHours(0, 0, 0, 0);
   var start = d.getTime();
   var a = loadLedger();
-  var sum = { turns: 0, out: 0, credits: 0, cny: 0, usd: 0, plan: 0, byModel: {} };
+  var sum = { turns: 0, out: 0, credits: 0, cny: 0, usd: 0, plan: 0, byModel: Object.create(null) };
   for (var i = 0; i < a.length; i++) {
     var e = a[i];
     if (!e || (e.ts || 0) < start) continue;
+    if (channel !== null && (e.channel === "afp" ? "plan" : e.channel) !== channel) continue;
     sum.turns++;
     sum.out += e.out || 0;
     if (e.credits != null) sum.credits += e.credits;

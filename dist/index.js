@@ -1,5 +1,5 @@
 /**
- * QwenPaw 插件：Token 实时速度 v2.1.0（前端核心，esbuild 打包）
+ * QwenPaw 插件：Token 实时速度 v2.2.0（前端核心，esbuild 打包）
  * 拦截聊天 SSE 流（POST /api/console/chat），统计 TTFT / 实时速度 / 本轮总量 / 分项耗时 /
  * 费用（套餐额度 / 人民币 / 阿里云百炼 Token Plan Credits）。悬浮条 + 详情面板，fixed 脱离 React 树。
  * 源码在 src/（ESM），请勿手改 dist/index.js。调价改 src/pricing-data.js。版本史见 CHANGELOG.md。
@@ -65,38 +65,68 @@
   var SEG_CAP = 200;
 
   // src/pricing-data.js
+  var janEnd = Date.parse("2027-02-01T00:00:00+08:00");
+  function campaign(keys, coef, start, end = janEnd) {
+    return { keys, coef, exact: true, start: Date.parse(start + "T00:00:00+08:00"), end };
+  }
+  var CN_BREAKS = [
+    [20260101, 20260103],
+    [20260215, 20260223],
+    [20260404, 20260406],
+    [20260501, 20260505],
+    [20260619, 20260621],
+    [20260925, 20260927],
+    [20261001, 20261007],
+    [20270101, 20270103],
+    [20270205, 20270213],
+    [20270403, 20270405],
+    [20270501, 20270505],
+    [20270609, 20270609],
+    [20270915, 20270915],
+    [20271001, 20271007]
+  ];
+  var CN_PEAK = [[9, 12], [14, 18]];
   var PRICING = {
-    // —— 套餐渠道（Agent Plan）：额度 = (输入tok×系数 + 输出tok×系数) / 10000（2026-09-01 起入=出同系数）
+    // Agent Plan 个人版，纯文本。基础表包含长期优惠，限时活动优先。
     plan: {
-      // 基础系数表；数组顺序即匹配优先级：glm-5.3-flash(0.5) 必须排在 glm-5.3(4.5) 前（差 9 倍）
       base: [
-        { keys: ["seed-2.0-mini"], coef: 0.25 },
-        { keys: ["seed-2.0-lite", "deepseek-v4-flash", "deepseek-v4.1-flash", "glm-5.3-flash", "embedding-vision"], coef: 0.5 },
-        { keys: ["seed-2.1-turbo", "seed-evolving", "minimax-m3"], coef: 2.5 },
-        { keys: ["kimi-k2.7", "glm-5.2", "glm-5.3", "glm-latest"], coef: 4.5 },
+        { keys: ["doubao-seed-2.0-mini", "seed-2.0-mini"], coef: 0.25 },
+        { keys: ["doubao-seed-2.1-lite", "seed-2.1-lite", "deepseek-v4-flash", "glm-5.3-flash"], coef: 0.5 },
+        { keys: ["deepseek-v4.1-flash-economy"], coef: 0.6 },
+        { keys: ["kimi-k3.2-flash"], coef: 1 },
+        { keys: ["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214"], coef: 1.25 },
+        { keys: ["doubao-seed-2.2-turbo", "seed-2.2-turbo", "coze-2.2-turbo", "doubao-seed-evolving", "seed-evolving"], coef: 2 },
+        { keys: ["doubao-seed-2.1-pro", "seed-2.1-pro"], coef: 2.5 },
+        { keys: ["glm-5.3", "glm-5.4"], coef: 4.5 },
+        { keys: ["kimi-k2.8-preview"], coef: 4.8 },
         { keys: ["deepseek-v4-pro"], coef: 5.5 },
-        { keys: ["kimi-k3"], coef: 10 }
+        { keys: ["kimi-k3.1-pro"], coef: 7 }
       ],
-      // 限时活动：窗口内优先于基础表；活动结束后官方系数未定 → 不入基础表（届时显示"系数未知"，不猜）
-      // 边界为 UTC（北京 -8h）。exact:true = 全字匹配（否则 "auto" 子串可能误伤别的名字）
       promo: [
-        { keys: ["deepseek-v4.1-flash"], coef: 0.25, start: Date.UTC(2026, 8, 14, 16, 0, 0), end: Date.UTC(2026, 8, 28, 16, 0, 0), label: "\u9650\u65F6\u4E94\u6298\uFF089/15\u20139/28\uFF09" },
-        { keys: ["auto"], exact: true, coef: 0.5, start: Date.UTC(2026, 5, 10, 10, 0, 0), end: Date.UTC(2026, 10, 8, 16, 0, 0), label: "Auto \u6D3B\u52A8\u4EF7\uFF086/10\u201311/8\uFF09" }
+        { keys: ["auto"], exact: true, coef: 0.5, start: Date.parse("2026-06-10T18:00:00+08:00"), end: Date.parse("2027-04-01T00:00:00+08:00") },
+        campaign(["glm-5.4"], 3.6, "2026-11-23"),
+        campaign(["kimi-k3.1-pro"], 3.5, "2026-10-24"),
+        campaign(["kimi-k3.2-flash"], 0.75, "2026-12-23", Date.parse("2027-01-06T00:00:00+08:00")),
+        campaign(["deepseek-v4.1-flash-1214"], 0.75, "2026-12-15"),
+        campaign(["deepseek-v4.1-flash"], 0.75, "2026-11-25"),
+        campaign(["deepseek-v4.1-flash"], 0.875, "2026-11-07", Date.parse("2026-11-25T00:00:00+08:00")),
+        campaign(["deepseek-v4.1-flash"], 0.25, "2026-09-15", Date.parse("2026-09-29T00:00:00+08:00")),
+        campaign(["kimi-k3"], 5, "2026-10-12", Date.parse("2026-10-26T00:00:00+08:00"))
       ]
     },
-    // —— DeepSeek 官方按量（人民币）。只有对拍过的模型才入表，其余不显示金额（不猜）
     deepseek: {
       models: [
-        { keys: ["flash"], table: { offPeak: { cacheHit: 0.02, input: 1, output: 4 }, peak: { cacheHit: 0.04, input: 2, output: 8 } } }
+        {
+          keys: ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017"],
+          table: { offPeak: { cacheHit: 0.02, input: 1, output: 4 }, peak: { cacheHit: 0.04, input: 2, output: 8 } }
+        },
+        { keys: ["deepseek-v4-pro"], table: { offPeak: { cacheHit: 0.15, input: 4.5, output: 13.5 }, peak: { cacheHit: 0.3, input: 9, output: 27 } } }
       ],
-      // 高峰时段（本地时间，24h 制，闭开区间）：工作日 9-12 / 14-18 / 20-23，周末全天低谷
-      peakHours: [[9, 12], [14, 18], [20, 23]],
+      peakHours: CN_PEAK,
       weekendOffPeak: true
     },
-    // —— 路由别名（ark-code-latest = 控制台 Auto）
     alias: {
-      keys: ["ark-code-latest", "ark-latest"],
-      tip: "ark-code-latest \u662F\u63A7\u5236\u53F0\u7684\u8DEF\u7531\u522B\u540D\uFF0C\u5B9E\u9645\u8D70 Auto \u6A21\u5F0F\uFF1A\u771F\u5B9E\u6A21\u578B\u7531\u63A7\u5236\u53F0\u81EA\u52A8\u8C03\u5EA6\uFF0C\u8BF7\u6C42\u548C\u7528\u91CF\u91CC\u53EA\u5E26\u8FD9\u4E2A\u522B\u540D\u3002Auto \u5728\u6D3B\u52A8\u671F\uFF082026-06-10\uFF5E11-08\uFF09\u56FA\u5B9A\u6309\u7CFB\u6570 0.5 \u62B5\u6263\uFF0C\u4E0E\u5E95\u5C42\u8DEF\u7531\u5230\u54EA\u4E2A\u6A21\u578B\u65E0\u5173\uFF1B\u6D3B\u52A8\u7ED3\u675F\u540E\u5B98\u65B9\u7CFB\u6570\u672A\u5B9A\uFF0C\u5C4A\u65F6\u63D2\u4EF6\u4F1A\u53EA\u7ED9\u53C2\u8003\u533A\u95F4\u3002\u60F3\u8981\u59CB\u7EC8\u7CBE\u786E\u663E\u793A\uFF0C\u628A\u6A21\u578B\u540D\u5199\u6210\u5177\u4F53\u7684\uFF08\u5982 glm-5.3 / deepseek-v4-flash\uFF09\uFF0C\u522B\u7528\u522B\u540D"
+      keys: ["ark-code-latest", "ark-latest", "auto"]
     },
     // —— 泛渠道价表：第三方渠道配了 table 或 coef 就算钱（覆盖层可整体注入）
     generic: { models: [] },
@@ -104,7 +134,7 @@
     customChannels: [],
     // ════════════════════════════════════════════════════════════════════
     // 通用 USD 渠道（OpenAI / Anthropic / Google Gemini）——标准档刊例价，美元/百万 token。
-    // 快照 2026-11-21，标准（Standard）处理档；非 batch/flex/priority。以官方实时页为准，
+    // 快照 2026-12-25，标准（Standard）处理档；非 batch/flex/priority。以官方实时页为准，
     // 可经覆盖层 usd.<provider>.models 前置修正。未入表模型 → 不显示金额（不猜）。
     // 来源：platform.openai.com/docs/pricing · docs.anthropic.com/en/docs/about-claude/pricing
     //       · ai.google.dev/gemini-api/docs/pricing
@@ -115,12 +145,21 @@
     usd: {
       openai: {
         models: [
+          { keys: ["gpt-6.3-astra"], tiers: [{ upTo: 272e3, input: 8, cacheHit: 0.4, output: 40 }, { upTo: Infinity, input: 16, cacheHit: 0.8, output: 60 }] },
+          { keys: ["gpt-6.2-sol"], tiers: [{ upTo: 272e3, input: 2, cacheHit: 0.1, output: 10 }, { upTo: Infinity, input: 4, cacheHit: 0.2, output: 15 }] },
+          { keys: ["gpt-6.1-terra"], tiers: [{ upTo: 272e3, input: 1, cacheHit: 0.05, output: 5 }, { upTo: Infinity, input: 2, cacheHit: 0.1, output: 7.5 }] },
+          { keys: ["gpt-6-luna"], tiers: [{ upTo: 272e3, input: 0.1, cacheHit: 0.01, output: 0.5 }, { upTo: Infinity, input: 0.2, cacheHit: 0.02, output: 0.75 }] },
+          { keys: ["gpt-5.5-pro", "gpt-5.4-pro"], tiers: [{ upTo: 272e3, input: 30, output: 180 }, { upTo: Infinity, input: 60, output: 270 }] },
+          { keys: ["gpt-5.5"], tiers: [{ upTo: 272e3, input: 5, cacheHit: 0.5, output: 30 }, { upTo: Infinity, input: 10, cacheHit: 1, output: 45 }] },
+          { keys: ["gpt-5.4-mini"], tiers: [{ upTo: Infinity, input: 0.75, cacheHit: 0.075, output: 4.5 }] },
+          { keys: ["gpt-5.4-nano"], tiers: [{ upTo: Infinity, input: 0.2, cacheHit: 0.02, output: 1.25 }] },
           { keys: ["gpt-5.4"], tiers: [{ upTo: 272e3, input: 2.5, cacheHit: 0.25, output: 15 }, { upTo: Infinity, input: 5, cacheHit: 0.5, output: 22.5 }] },
-          { keys: ["gpt-5.5"], tiers: [{ upTo: Infinity, input: 5, cacheHit: 0.5, output: 30 }] },
+          { keys: ["gpt-5.2-pro"], tiers: [{ upTo: Infinity, input: 21, output: 168 }] },
+          { keys: ["gpt-5.2"], tiers: [{ upTo: Infinity, input: 1.75, cacheHit: 0.175, output: 14 }] },
           { keys: ["gpt-5-mini"], tiers: [{ upTo: Infinity, input: 0.25, cacheHit: 0.025, output: 2 }] },
           { keys: ["gpt-5-nano"], tiers: [{ upTo: Infinity, input: 0.05, cacheHit: 5e-3, output: 0.4 }] },
-          { keys: ["gpt-5-chat"], tiers: [{ upTo: Infinity, input: 1.25, cacheHit: 0.125, output: 10 }] },
-          { keys: ["gpt-5"], tiers: [{ upTo: Infinity, input: 1.25, cacheHit: 0.125, output: 10 }] },
+          { keys: ["gpt-5-chat", "gpt-5-chat-latest"], tiers: [{ upTo: Infinity, input: 1.25, cacheHit: 0.125, output: 10 }] },
+          { keys: ["gpt-5", "gpt-5.1"], tiers: [{ upTo: Infinity, input: 1.25, cacheHit: 0.125, output: 10 }] },
           { keys: ["gpt-4.1-mini"], tiers: [{ upTo: Infinity, input: 0.4, cacheHit: 0.1, output: 1.6 }] },
           { keys: ["gpt-4.1-nano"], tiers: [{ upTo: Infinity, input: 0.1, cacheHit: 0.025, output: 0.4 }] },
           { keys: ["gpt-4.1"], tiers: [{ upTo: Infinity, input: 2, cacheHit: 0.5, output: 8 }] },
@@ -135,22 +174,27 @@
       },
       anthropic: {
         models: [
-          { keys: ["opus-4-5", "opus-4.5", "opus-4-6", "opus-4.6", "opus-5"], tiers: [{ upTo: Infinity, input: 5, cacheHit: 0.5, output: 25 }] },
-          { keys: ["opus-4-1", "opus-4.1"], tiers: [{ upTo: Infinity, input: 15, cacheHit: 1.5, output: 75 }] },
-          { keys: ["opus"], tiers: [{ upTo: Infinity, input: 15, cacheHit: 1.5, output: 75 }] },
-          { keys: ["sonnet"], tiers: [{ upTo: Infinity, input: 3, cacheHit: 0.3, output: 15 }] },
+          { keys: ["opus-5-6", "opus-5.6", "opus-5-5", "opus-5.5"], tiers: [{ upTo: Infinity, input: 4, cacheHit: 0.2, output: 20 }] },
+          { keys: ["opus-4-5", "opus-4.5", "opus-4-6", "opus-4.6", "opus-4-7", "opus-4.7", "opus-4-8", "opus-4.8", "opus-5"], tiers: [{ upTo: Infinity, input: 5, cacheHit: 0.5, output: 25 }] },
+          { keys: ["opus-4-1", "opus-4.1", "opus-4", "3-opus"], tiers: [{ upTo: Infinity, input: 15, cacheHit: 1.5, output: 75 }] },
+          { keys: ["sonnet-5-6", "sonnet-5.6", "sonnet-5-5", "sonnet-5.5"], tiers: [{ upTo: Infinity, input: 2, cacheHit: 0.1, output: 10 }] },
+          { keys: ["sonnet-5"], tiers: [{ upTo: Infinity, input: 2, cacheHit: 0.2, output: 10 }] },
+          { keys: ["sonnet-4-6", "sonnet-4.6", "sonnet-4-5", "sonnet-4.5", "sonnet-4", "3-7-sonnet", "3-5-sonnet", "3-sonnet"], tiers: [{ upTo: Infinity, input: 3, cacheHit: 0.3, output: 15 }] },
           { keys: ["haiku-5-5", "haiku-5.5"], tiers: [{ upTo: 1e5, input: 0.1, cacheHit: 0.01, output: 0.5 }, { upTo: Infinity, input: 0.5, cacheHit: 0.05, output: 2.5 }] },
           { keys: ["haiku-4-5", "haiku-4.5"], tiers: [{ upTo: Infinity, input: 1, cacheHit: 0.1, output: 5 }] },
-          { keys: ["haiku-3-5", "haiku-3.5"], tiers: [{ upTo: Infinity, input: 0.8, cacheHit: 0.08, output: 4 }] },
-          { keys: ["haiku"], tiers: [{ upTo: Infinity, input: 0.25, cacheHit: 0.03, output: 1.25 }] }
+          { keys: ["3-5-haiku", "haiku-3-5", "haiku-3.5"], tiers: [{ upTo: Infinity, input: 0.8, cacheHit: 0.08, output: 4 }] },
+          { keys: ["3-haiku"], tiers: [{ upTo: Infinity, input: 0.25, cacheHit: 0.03, output: 1.25 }] }
         ]
       },
       google: {
         models: [
+          { keys: ["gemini-4-carbon"], tiers: [{ upTo: Infinity, input: 4, cacheHit: 0.2, output: 20 }] },
+          { keys: ["gemini-4-neon"], tiers: [{ upTo: Infinity, input: 3, cacheHit: 0.15, output: 15 }] },
+          { keys: ["gemini-helium", "gemini-4-hydrogen"], tiers: [{ upTo: Infinity, input: 1.5, cacheHit: 0.075, output: 7.5 }] },
           { keys: ["gemini-2.5-flash-lite"], tiers: [{ upTo: Infinity, input: 0.1, cacheHit: 0.01, output: 0.4 }] },
           { keys: ["gemini-2.5-flash"], tiers: [{ upTo: Infinity, input: 0.3, cacheHit: 0.03, output: 2.5 }] },
           { keys: ["gemini-2.5-pro"], tiers: [{ upTo: 2e5, input: 1.25, cacheHit: 0.125, output: 10 }, { upTo: Infinity, input: 2.5, cacheHit: 0.25, output: 15 }] },
-          { keys: ["gemini-3.1-pro", "gemini-3-pro-preview"], tiers: [{ upTo: 2e5, input: 2, cacheHit: 0.2, output: 12 }, { upTo: Infinity, input: 4, cacheHit: 0.4, output: 18 }] }
+          { keys: ["gemini-3.1-pro-preview", "gemini-3.1-pro", "gemini-3-pro-preview"], tiers: [{ upTo: 2e5, input: 2, cacheHit: 0.2, output: 12 }, { upTo: Infinity, input: 4, cacheHit: 0.4, output: 18 }] }
         ]
       }
     },
@@ -164,46 +208,42 @@
     // 即 credits/万tok 的数值 = 刊例价 元/百万tok 的数值（1 credit = 0.01 元刊例价）。
     // 因此 tiers 里的 input/output/cacheHit 直接填百炼模型价格页（华北2北京）刊例价数字。
     //
-    // 结构：{ keys, exact?, tiers:[{upTo, input, output, cacheHit?}], night?, preview?, bailianPeak?, assumedBase? }
-    //   tiers     按"单次请求输入 token 数"阶梯计价；upTo=Infinity 表示不分阶梯。
-    //             cacheHit 缺省 = 官方未公布缓存单价 → 缓存部分按输入价估（面板标注）。
-    //   night     Token Plan 官方夜间折扣（北京 22:00–次日 08:00，整单 credits 乘系数）。
-    //             对拍洞察：deepseek 系 5 折 × 忙时刊例价 恰等于其闲时刊例价，故 base 填忙时价 + night:0.5 自洽。
-    //   preview   qwen4-max-preview 预览期官方 2 折，夜间再 4 折（官方明示叠加后 0.8 折）。
-    //             预览版无独立刊例价，按 qwen4-max 刊例价计（assumedBase 标注）。
-    //   bailianPeak  百炼按量渠道（dashscope）专用：该模型按忙/闲时计价（忙 08:00–22:00 北京），
-    //             闲时价 = 忙时价 × night。Token Plan 渠道不受此标记影响。
-    //   assumedBase  刊例价为同系推断（仅预览版），面板会标注"估算"。
-    // 数组顺序 = 匹配优先级：长名/带后缀的排前面。未入表的模型 → 不显示金额（不猜）。
-    // ════════════════════════════════════════════════════════════════════
+    // night 仅用于千问。offPeak 为百炼 DeepSeek 空闲折扣，独立于 DeepSeek 直连覆盖层。
+    // dashOnly 仅用于按量，不参与 Token Plan 计价。
     tokenplan: {
       models: [
         {
           keys: ["qwen4-max-preview", "qwen4.0-max-preview"],
-          assumedBase: true,
           tiers: [{ upTo: Infinity, input: 10, output: 30, cacheHit: 0.5 }],
-          preview: { start: Date.UTC(2026, 10, 11, 2, 0, 0), end: Date.UTC(2026, 10, 25, 16, 0, 0), factor: 0.2 },
-          night: 0.4
+          preview: { start: Date.UTC(2026, 10, 11, 2, 0, 0), end: Date.parse("2026-11-25T10:00:00+08:00"), factor: 0.2, night: 0.4, assumedBase: true }
         },
+        { keys: ["qwen4-35b-a3b"], tiers: [{ upTo: Infinity, input: 0.4, output: 2.4, cacheHit: 0.02 }] },
         { keys: ["qwen4-max"], tiers: [{ upTo: Infinity, input: 10, output: 30, cacheHit: 0.5 }] },
         { keys: ["qwen3.8-max"], tiers: [{ upTo: Infinity, input: 12, output: 36, cacheHit: 1.5 }], night: 0.4 },
-        { keys: ["qwen3.8-flash"], tiers: [{ upTo: Infinity, input: 0.8, output: 2.7 }], night: 0.4 },
-        { keys: ["qwen3.7-max"], tiers: [{ upTo: Infinity, input: 12, output: 36 }] },
-        { keys: ["qwen3.7-plus"], tiers: [{ upTo: 256e3, input: 2, output: 8 }, { upTo: Infinity, input: 6, output: 24 }] },
+        { keys: ["qwen3.8-max-0902"], dashOnly: true, tiers: [{ upTo: Infinity, input: 12, output: 36, cacheHit: 1.5 }] },
+        { keys: ["qwen3.8-flash"], tiers: [{ upTo: Infinity, input: 0.8, output: 2.7, cacheHit: 0.1 }], night: 0.4 },
+        { keys: ["qwen3.7-max"], tiers: [{ upTo: Infinity, input: 12, output: 36, cacheHit: 2.4 }] },
+        { keys: ["qwen3.7-plus"], tiers: [{ upTo: 256e3, input: 2, output: 8, cacheHit: 0.4 }, { upTo: Infinity, input: 6, output: 24, cacheHit: 1.2 }] },
         { keys: ["qwen3.6-plus"], tiers: [{ upTo: 256e3, input: 2, output: 12, cacheHit: 0.2 }, { upTo: Infinity, input: 8, output: 48 }] },
         { keys: ["qwen3.6-flash"], tiers: [{ upTo: 256e3, input: 1.2, output: 7.2 }, { upTo: Infinity, input: 4.8, output: 28.8 }] },
-        { keys: ["deepseek-v4.1-flash"], tiers: [{ upTo: Infinity, input: 2, output: 8 }], night: 0.5, bailianPeak: true },
-        { keys: ["deepseek-v4-pro-0813"], tiers: [{ upTo: Infinity, input: 9, output: 27 }], night: 0.5, bailianPeak: true },
-        { keys: ["deepseek-v4-flash-0731"], tiers: [{ upTo: Infinity, input: 3, output: 9 }], night: 0.5, bailianPeak: true },
+        { keys: ["deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214"], tiers: [{ upTo: Infinity, input: 2, output: 8, cacheHit: 0.04 }], offPeak: 0.5 },
+        { keys: ["deepseek-v4-pro-0813"], tiers: [{ upTo: Infinity, input: 9, output: 27, cacheHit: 0.9 }], offPeak: 0.5 },
+        { keys: ["deepseek-v4-flash-0731"], tiers: [{ upTo: Infinity, input: 3, output: 9, cacheHit: 0.3 }], offPeak: 0.5 },
         { keys: ["deepseek-v4-pro"], tiers: [{ upTo: Infinity, input: 12, output: 24 }] },
-        { keys: ["glm-5.3"], tiers: [{ upTo: Infinity, input: 8, output: 28 }] },
-        { keys: ["glm-5.2"], tiers: [{ upTo: Infinity, input: 8, output: 28 }] },
-        { keys: ["glm-5.1"], tiers: [{ upTo: 32e3, input: 6, output: 24 }, { upTo: Infinity, input: 8, output: 28 }] },
-        { keys: ["glm-5"], tiers: [{ upTo: 32e3, input: 4, output: 18 }, { upTo: Infinity, input: 6, output: 22 }] },
-        { keys: ["kimi-k2.7-code"], tiers: [{ upTo: Infinity, input: 6.5, output: 27 }] },
-        { keys: ["kimi-k2.6"], tiers: [{ upTo: Infinity, input: 6.5, output: 27, cacheHit: 1.1 }] },
-        { keys: ["kimi-k2.5"], tiers: [{ upTo: Infinity, input: 4, output: 21 }] },
-        { keys: ["minimax-m2.5"], tiers: [{ upTo: Infinity, input: 2.1, output: 8.4, cacheHit: 0.21 }] }
+        { keys: ["glm-5.3-prime", "glm-5.2-fast-preview"], dashOnly: true, tiers: [{ upTo: Infinity, input: 16, output: 56, cacheHit: 4 }] },
+        { keys: ["glm-5.4", "glm-5.3", "glm-5.2"], tiers: [{ upTo: Infinity, input: 8, output: 28, cacheHit: 2 }] },
+        { keys: ["glm-5.1"], dashOnly: true, tiers: [{ upTo: 32e3, input: 6, output: 24, cacheHit: 1.2 }, { upTo: Infinity, input: 8, output: 28, cacheHit: 1.6 }] },
+        { keys: ["glm-5"], dashOnly: true, tiers: [{ upTo: 32e3, input: 4, output: 18, cacheHit: 0.8 }, { upTo: Infinity, input: 6, output: 22, cacheHit: 1.2 }] },
+        { keys: ["kimi-k3.1-pro-prime"], dashOnly: true, tiers: [{ upTo: Infinity, input: 26, output: 136, cacheHit: 1.3 }] },
+        { keys: ["kimi-k3.1-pro"], dashOnly: true, tiers: [{ upTo: Infinity, input: 13, output: 68, cacheHit: 1.3 }] },
+        { keys: ["kimi-k3"], dashOnly: true, tiers: [{ upTo: Infinity, input: 20, output: 100, cacheHit: 2 }] },
+        { keys: ["minimax/minimax-m4"], dashOnly: true, tiers: [{ upTo: Infinity, input: 5, output: 20, cacheHit: 0.3 }] },
+        { keys: ["minimax/minimax-m3.1-flash"], dashOnly: true, tiers: [{ upTo: Infinity, input: 1, output: 4, cacheHit: 0.1 }] },
+        { keys: ["minimax/minimax-m3"], dashOnly: true, tiers: [{ upTo: Infinity, input: 4.2, output: 16.8, cacheHit: 0.84 }] },
+        { keys: ["kimi-k2.7-code"], dashOnly: true, tiers: [{ upTo: Infinity, input: 6.5, output: 27 }] },
+        { keys: ["kimi-k2.6"], dashOnly: true, tiers: [{ upTo: Infinity, input: 6.5, output: 27, cacheHit: 1.1 }] },
+        { keys: ["kimi-k2.5"], dashOnly: true, tiers: [{ upTo: Infinity, input: 4, output: 21 }] },
+        { keys: ["minimax-m2.5", "minimax/minimax-m2.5"], dashOnly: true, tiers: [{ upTo: Infinity, input: 2.1, output: 8.4, cacheHit: 0.21 }] }
       ],
       // 官方夜间折扣窗口：北京时间 22:00–次日 08:00（用 UTC+8 换算，与用户本机时区无关）
       nightWindow: [22, 8]
@@ -231,46 +271,71 @@
       return;
     }
     if (!u || typeof u !== "object") return;
+    function keysValid(keys) {
+      return Array.isArray(keys) && keys.length > 0 && keys.every((k) => typeof k === "string" && k.trim());
+    }
     function entryArr(a) {
       if (Object.prototype.toString.call(a) !== "[object Array]") return false;
       for (var i = 0; i < a.length; i++) {
-        if (!a[i] || typeof a[i] !== "object" || Object.prototype.toString.call(a[i].keys) !== "[object Array]") return false;
+        if (!a[i] || typeof a[i] !== "object" || !keysValid(a[i].keys)) return false;
       }
       return true;
+    }
+    function rate(n) {
+      return Number.isFinite(n) && n >= 0;
+    }
+    function hoursValid(a) {
+      return Array.isArray(a) && a.every((h) => Array.isArray(h) && rate(h[0]) && rate(h[1]) && h[0] < h[1] && h[1] <= 24);
+    }
+    function tableValid(t) {
+      function price(v) {
+        return v && rate(v.input) && rate(v.output) && (v.cacheHit == null || rate(v.cacheHit));
+      }
+      return t && price(t.offPeak) && (!t.peak || price(t.peak)) && (!t.peakHours || hoursValid(t.peakHours));
+    }
+    function genericValid(e) {
+      return typeof e.channel === "string" && e.channel.trim() && (e.start == null || rate(e.start)) && (e.end == null || rate(e.end)) && (e.coef == null ? tableValid(e.table) : rate(e.coef) && !e.table);
     }
     function promoArr(a) {
       if (!entryArr(a)) return false;
       for (var i = 0; i < a.length; i++) {
-        if (typeof a[i].start !== "number" || typeof a[i].end !== "number" || typeof a[i].coef !== "number") return false;
+        if (!rate(a[i].start) || !rate(a[i].end) || a[i].start >= a[i].end || !rate(a[i].coef)) return false;
       }
       return true;
     }
     function tpArr(a) {
       if (!entryArr(a)) return false;
       for (var i = 0; i < a.length; i++) {
-        var ts = a[i].tiers;
+        var e = a[i], ts = e.tiers;
+        if (e.night != null && !rate(e.night) || e.offPeak != null && !rate(e.offPeak)) return false;
+        if (e.preview && (!rate(e.preview.start) || !rate(e.preview.end) || !rate(e.preview.factor) || e.preview.night != null && !rate(e.preview.night))) return false;
         if (Object.prototype.toString.call(ts) !== "[object Array]" || !ts.length) return false;
         for (var j = 0; j < ts.length; j++) {
-          if (!ts[j] || typeof ts[j].input !== "number" || typeof ts[j].output !== "number") return false;
+          var tier = ts[j];
+          if (!tier || !rate(tier.input) || !rate(tier.output) || tier.cacheHit != null && !rate(tier.cacheHit)) return false;
+          if (tier.upTo == null ? j < ts.length - 1 : !rate(tier.upTo) || tier.upTo <= (j ? ts[j - 1].upTo : 0)) return false;
         }
       }
       return true;
     }
+    function custom(a) {
+      return a.map((entry) => ({ ...entry, custom: true }));
+    }
     try {
-      if (u.plan && entryArr(u.plan.base)) PRICING.plan.base = u.plan.base.concat(PRICING.plan.base);
-      if (u.plan && promoArr(u.plan.promo)) PRICING.plan.promo = u.plan.promo.concat(PRICING.plan.promo);
-      if (u.afp && entryArr(u.afp.base)) PRICING.plan.base = u.afp.base.concat(PRICING.plan.base);
-      if (u.afp && promoArr(u.afp.promo)) PRICING.plan.promo = u.afp.promo.concat(PRICING.plan.promo);
-      if (u.deepseek && entryArr(u.deepseek.models)) PRICING.deepseek.models = u.deepseek.models.concat(PRICING.deepseek.models);
-      if (u.deepseek && Object.prototype.toString.call(u.deepseek.peakHours) === "[object Array]") PRICING.deepseek.peakHours = u.deepseek.peakHours;
+      if (u.plan && entryArr(u.plan.base) && u.plan.base.every((e) => rate(e.coef))) PRICING.plan.base = custom(u.plan.base).concat(PRICING.plan.base);
+      if (u.plan && promoArr(u.plan.promo)) PRICING.plan.promo = custom(u.plan.promo).concat(PRICING.plan.promo);
+      if (u.afp && entryArr(u.afp.base) && u.afp.base.every((e) => rate(e.coef))) PRICING.plan.base = custom(u.afp.base).concat(PRICING.plan.base);
+      if (u.afp && promoArr(u.afp.promo)) PRICING.plan.promo = custom(u.afp.promo).concat(PRICING.plan.promo);
+      if (u.deepseek && entryArr(u.deepseek.models) && u.deepseek.models.every((e) => tableValid(e.table))) PRICING.deepseek.models = custom(u.deepseek.models).concat(PRICING.deepseek.models);
+      if (u.deepseek && hoursValid(u.deepseek.peakHours)) PRICING.deepseek.peakHours = u.deepseek.peakHours;
       if (u.deepseek && typeof u.deepseek.weekendOffPeak === "boolean") PRICING.deepseek.weekendOffPeak = u.deepseek.weekendOffPeak;
-      if (u.alias && entryArr(u.alias.keys)) PRICING.alias.keys = u.alias.keys.concat(PRICING.alias.keys);
-      if (u.generic && entryArr(u.generic.models)) PRICING.generic.models = u.generic.models;
+      if (u.alias && keysValid(u.alias.keys)) PRICING.alias.keys = u.alias.keys.concat(PRICING.alias.keys);
+      if (u.generic && entryArr(u.generic.models) && u.generic.models.every(genericValid)) PRICING.generic.models = u.generic.models;
       if (entryArr(u.customChannels)) PRICING.customChannels = u.customChannels;
-      if (u.tokenplan && tpArr(u.tokenplan.models)) PRICING.tokenplan.models = u.tokenplan.models.concat(PRICING.tokenplan.models);
+      if (u.tokenplan && tpArr(u.tokenplan.models)) PRICING.tokenplan.models = custom(u.tokenplan.models).concat(PRICING.tokenplan.models);
       if (u.usd && typeof u.usd === "object") {
         ["openai", "anthropic", "google"].forEach(function(prov) {
-          if (u.usd[prov] && tpArr(u.usd[prov].models)) PRICING.usd[prov].models = u.usd[prov].models.concat(PRICING.usd[prov].models);
+          if (u.usd[prov] && tpArr(u.usd[prov].models)) PRICING.usd[prov].models = custom(u.usd[prov].models).concat(PRICING.usd[prov].models);
         });
       }
     } catch (e) {
@@ -292,102 +357,68 @@
     }
     return "";
   }
-  function planCoef(model) {
-    if (!model) return null;
-    var m = String(model).toLowerCase();
-    var t = Date.now();
-    for (var p = 0; p < PRICING.plan.promo.length; p++) {
-      if (t < PRICING.plan.promo[p].start || t >= PRICING.plan.promo[p].end) continue;
-      for (var pk = 0; pk < PRICING.plan.promo[p].keys.length; pk++) {
-        var kp = PRICING.plan.promo[p].keys[pk];
-        if (PRICING.plan.promo[p].exact ? m === kp : m.indexOf(kp) >= 0) return PRICING.plan.promo[p].coef;
-      }
-    }
-    for (var i = 0; i < PRICING.plan.base.length; i++) {
-      for (var j = 0; j < PRICING.plan.base[i].keys.length; j++) {
-        if (m.indexOf(PRICING.plan.base[i].keys[j]) >= 0) return PRICING.plan.base[i].coef;
-      }
+  function findEntry(entries, model, provider = "") {
+    var raw = modelBaseName(model);
+    if (!raw) return null;
+    var id = raw;
+    if (provider === "anthropic") id = id.replace(/^(?:anthropic\/)?claude-/, "");
+    if (provider === "openai") id = id.replace(/^openai\//, "");
+    if (provider === "google") id = id.replace(/^models\//, "");
+    var stable = id.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "");
+    for (var entry of entries) {
+      if (entry.custom) {
+        if (entry.keys.some((k) => entry.exact ? raw === k.toLowerCase() : raw.includes(k.toLowerCase()))) return entry;
+      } else if (entry.keys.includes(id) || provider && entry.keys.includes(stable)) return entry;
     }
     return null;
   }
-  var ALIAS_TIP = PRICING.alias.tip;
+  function planCoef(model, at = Date.now()) {
+    var m = isAliasModel(model) ? "auto" : modelBaseName(model);
+    var promo = PRICING.plan.promo.find((p) => at >= p.start && at < p.end && findEntry([p], m));
+    var entry = promo || findEntry(PRICING.plan.base, m);
+    return entry ? entry.coef : null;
+  }
   function modelBaseName(model) {
     return String(model || "").toLowerCase().replace(/\s*\[\s*1m\s*\]\s*$/g, "").trim();
   }
   function isAliasModel(model) {
     var m = modelBaseName(model);
-    for (var i = 0; i < PRICING.alias.keys.length; i++) {
-      if (m.indexOf(PRICING.alias.keys[i]) >= 0) return true;
-    }
-    return false;
+    return PRICING.alias.keys.some((key) => m === key.toLowerCase());
   }
-  function autoPromoCoef() {
-    var t = Date.now();
-    for (var p = 0; p < PRICING.plan.promo.length; p++) {
-      if (PRICING.plan.promo[p].exact && PRICING.plan.promo[p].keys.indexOf("auto") >= 0 && t >= PRICING.plan.promo[p].start && t < PRICING.plan.promo[p].end) return PRICING.plan.promo[p].coef;
-    }
-    return null;
-  }
-  function planCoefBounds() {
-    var lo = null, hi = null, t = Date.now();
-    function bump(c) {
-      if (c == null) return;
-      if (lo == null || c < lo) lo = c;
-      if (hi == null || c > hi) hi = c;
-    }
-    for (var i = 0; i < PRICING.plan.base.length; i++) bump(PRICING.plan.base[i].coef);
-    for (var p = 0; p < PRICING.plan.promo.length; p++) {
-      if (t >= PRICING.plan.promo[p].start && t < PRICING.plan.promo[p].end) bump(PRICING.plan.promo[p].coef);
-    }
-    return { lo: lo == null ? 0.25 : lo, hi: hi == null ? 10 : hi };
-  }
-  function calcPlan(channel, model, promptTok, completionTok) {
+  function calcPlan(channel, model, promptTok, completionTok, at = Date.now()) {
     if (channel === "afp") channel = "plan";
     if (channel !== "plan") return null;
-    if (isAliasModel(model)) {
-      var ac = autoPromoCoef();
-      if (ac == null) return null;
-      return ((promptTok || 0) * ac + (completionTok || 0) * ac) / 1e4;
-    }
-    var c = planCoef(model);
-    if (!c) return null;
+    var c = planCoef(model, at);
+    if (c == null) return null;
     return ((promptTok || 0) * c + (completionTok || 0) * c) / 1e4;
   }
-  function calcPlanRange(channel, model, promptTok, completionTok) {
-    if (channel !== "plan" && channel !== "afp" || !isAliasModel(model)) return null;
-    if (autoPromoCoef() != null) return null;
-    var b = planCoefBounds(), n = (promptTok || 0) + (completionTok || 0);
-    return { lo: n * b.lo / 1e4, hi: n * b.hi / 1e4, coefLo: b.lo, coefHi: b.hi };
-  }
-  function fmtPlanRange(r) {
-    if (!r) return "";
-    return fmtPlan(r.lo) + "~" + fmtPlan(r.hi);
-  }
   function priceTableFor(model) {
-    var m = String(model || "").toLowerCase();
-    for (var i = 0; i < PRICING.deepseek.models.length; i++) {
-      for (var j = 0; j < PRICING.deepseek.models[i].keys.length; j++) {
-        if (m.indexOf(PRICING.deepseek.models[i].keys[j]) >= 0) return PRICING.deepseek.models[i].table;
-      }
-    }
-    return null;
+    var entry = findEntry(PRICING.deepseek.models, model);
+    return entry ? entry.table : null;
   }
-  function isPeakHour(t) {
-    var n = /* @__PURE__ */ new Date();
-    var h = n.getHours(), wd = n.getDay();
-    var ph = t && t.peakHours ? t.peakHours : PRICING.deepseek.peakHours;
-    var weekendOff = t && typeof t.weekendOffPeak === "boolean" ? t.weekendOffPeak : PRICING.deepseek.weekendOffPeak;
-    if (weekendOff && (wd === 0 || wd === 6)) return false;
-    for (var i = 0; i < ph.length; i++) {
-      if (h >= ph[i][0] && h < ph[i][1]) return true;
-    }
-    return false;
+  function chinaPeak(at, hours, weekendOff) {
+    var d = new Date(at + 8 * 36e5);
+    if (weekendOff && (d.getUTCDay() === 0 || d.getUTCDay() === 6)) return false;
+    var date = d.getUTCFullYear() * 1e4 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+    if (CN_BREAKS.some(([start, end]) => date >= start && date <= end)) return false;
+    return hours.some(([start, end]) => d.getUTCHours() >= start && d.getUTCHours() < end);
   }
-  function genericEntryFor(channel, model) {
+  function isPeakHour(table, at = Date.now(), generic = false) {
+    var hours = table?.peakHours || (generic ? [[9, 12], [14, 18], [20, 23]] : PRICING.deepseek.peakHours);
+    var weekendOff = table?.weekendOffPeak ?? PRICING.deepseek.weekendOffPeak;
+    if (!generic) return chinaPeak(at, hours, weekendOff);
+    var d = new Date(at);
+    if (weekendOff && (d.getDay() === 0 || d.getDay() === 6)) return false;
+    return hours.some(([start, end]) => d.getHours() >= start && d.getHours() < end);
+  }
+  function bailianFactor(entry, at) {
+    if (entry.offPeak) return chinaPeak(at, CN_PEAK, true) ? 1 : entry.offPeak;
+    return entry.bailianPeak && tpNightActive(at) ? entry.night : 1;
+  }
+  function genericEntryFor(channel, model, t = Date.now()) {
     var g = PRICING.generic && PRICING.generic.models || [];
     var m = String(model || "").toLowerCase();
     var ch = String(channel || "").toLowerCase();
-    var t = Date.now();
     for (var i = 0; i < g.length; i++) {
       var it = g[i];
       if (!it || String(it.channel || "").toLowerCase() !== ch) continue;
@@ -408,15 +439,7 @@
   function usdEntryFor(channel, model) {
     var reg = PRICING.usd && PRICING.usd[channel];
     if (!reg || !reg.models) return null;
-    var m = String(model || "").toLowerCase();
-    for (var i = 0; i < reg.models.length; i++) {
-      var ks = reg.models[i].keys || [];
-      for (var j = 0; j < ks.length; j++) {
-        if (!ks[j]) continue;
-        if (reg.models[i].exact ? m === String(ks[j]).toLowerCase() : m.indexOf(String(ks[j]).toLowerCase()) >= 0) return reg.models[i];
-      }
-    }
-    return null;
+    return findEntry(reg.models, model, channel);
   }
   function calcUsd(channel, model, promptTok, completionTok, cacheHitTok) {
     var entry = usdEntryFor(channel, model);
@@ -424,6 +447,7 @@
     var pt = promptTok || 0, ct = completionTok || 0;
     var hit = Math.max(0, Math.min(cacheHitTok || 0, pt));
     var tier = tpTier(entry, pt).tier;
+    if (hit && tier.cacheHit == null && !entry.custom) return null;
     var cacheRate = tier.cacheHit != null ? tier.cacheHit : tier.input;
     return ((pt - hit) * tier.input + hit * cacheRate + ct * tier.output) / 1e6;
   }
@@ -435,33 +459,30 @@
     var h = beijingHour(t);
     return w[0] > w[1] ? h >= w[0] || h < w[1] : h >= w[0] && h < w[1];
   }
-  function tokenplanEntryFor(model) {
-    if (!model) return null;
-    var m = String(model).toLowerCase();
-    var ms = PRICING.tokenplan.models;
-    for (var i = 0; i < ms.length; i++) {
-      var ks = ms[i].keys || [];
-      for (var j = 0; j < ks.length; j++) {
-        if (!ks[j]) continue;
-        if (ms[i].exact ? m === String(ks[j]).toLowerCase() : m.indexOf(String(ks[j]).toLowerCase()) >= 0) return ms[i];
-      }
-    }
-    return null;
+  function tokenplanEntryFor(model, dashscope = false) {
+    var entry = findEntry(PRICING.tokenplan.models, model, "bailian");
+    return entry && (dashscope || !entry.dashOnly) ? entry : null;
   }
   function isTokenPlanAuto(model) {
     return modelBaseName(model) === "auto";
   }
   function tpFactor(entry, t) {
     var f = 1, notes = [];
-    if (entry.preview && t >= entry.preview.start && t < entry.preview.end) {
+    var preview = entry.preview && t >= entry.preview.start && t < entry.preview.end;
+    if (preview) {
       f *= entry.preview.factor;
       notes.push("\u9884\u89C8\u671F " + Math.round(entry.preview.factor * 10) + " \u6298");
     }
-    if (entry.night && tpNightActive(t)) {
-      f *= entry.night;
-      notes.push("\u591C\u95F4 " + (entry.night * 10).toFixed(1).replace(/\.0$/, "") + " \u6298");
+    var night = entry.night || preview && entry.preview.night;
+    if (entry.offPeak && bailianFactor(entry, t) !== 1) {
+      f *= entry.offPeak;
+      notes.push("\u7A7A\u95F2\u65F6\u6BB5 " + entry.offPeak * 10 + " \u6298");
     }
-    return { factor: f, note: notes.join(" \xB7 ") };
+    if (night && tpNightActive(t)) {
+      f *= night;
+      notes.push("\u591C\u95F4 " + (night * 10).toFixed(1).replace(/\.0$/, "") + " \u6298");
+    }
+    return { factor: f, note: notes.join(" \xB7 "), assumedBase: !!(entry.assumedBase || preview && entry.preview.assumedBase) };
   }
   function tpTier(entry, promptTok) {
     var ts = entry.tiers;
@@ -475,6 +496,7 @@
     var hit = Math.max(0, Math.min(cacheHitTok || 0, pt));
     var sel = tpTier(entry, pt);
     var tier = sel.tier;
+    if (hit && tier.cacheHit == null && !entry.custom) return null;
     var cacheRate = tier.cacheHit != null ? tier.cacheHit : tier.input;
     var fac = tpFactor(entry, t);
     var inCr = (pt - hit) * tier.input / 1e4;
@@ -489,7 +511,7 @@
       factorNote: fac.note,
       tierIdx: sel.idx,
       cacheAssumed: tier.cacheHit == null && hit > 0,
-      assumedBase: !!entry.assumedBase
+      assumedBase: fac.assumedBase
     };
   }
   function calcTokenPlan(model, promptTok, completionTok, cacheHitTok, t) {
@@ -498,59 +520,48 @@
     if (!entry) return null;
     return tpCalcEntry(entry, promptTok, completionTok, cacheHitTok, t == null ? Date.now() : t);
   }
-  function calcTokenPlanRange(model, promptTok, completionTok, cacheHitTok, t) {
-    if (!isTokenPlanAuto(model)) return null;
-    var ms = PRICING.tokenplan.models, lo = null, hi = null;
-    var tt = t == null ? Date.now() : t;
-    for (var i = 0; i < ms.length; i++) {
-      var c = tpCalcEntry(ms[i], promptTok, completionTok, cacheHitTok, tt).credits;
-      if (lo == null || c < lo) lo = c;
-      if (hi == null || c > hi) hi = c;
-    }
-    if (lo == null) return null;
-    return { lo, hi };
-  }
   function calcDashscope(model, promptTok, completionTok, cacheHitTok, t) {
-    var entry = tokenplanEntryFor(model);
+    var entry = tokenplanEntryFor(model, true);
     if (!entry) return null;
     var tt = t == null ? Date.now() : t;
     var pt = promptTok || 0, ct = completionTok || 0;
     var hit = Math.max(0, Math.min(cacheHitTok || 0, pt));
     var tier = tpTier(entry, pt).tier;
-    var f = entry.bailianPeak && tpNightActive(tt) ? entry.night : 1;
+    var f = bailianFactor(entry, tt);
+    if (hit && tier.cacheHit == null && !entry.custom) return null;
     var cacheRate = tier.cacheHit != null ? tier.cacheHit : tier.input;
     return ((pt - hit) * tier.input + hit * cacheRate + ct * tier.output) / 1e6 * f;
   }
-  function calcCost(channel, model, promptTok, completionTok, cacheHitTok) {
+  function calcCost(channel, model, promptTok, completionTok, cacheHitTok, at = Date.now()) {
     var ch = String(channel || "");
     if (ch === "afp") ch = "plan";
     if (!ch || ch === "plan") return null;
     if (ch === "tokenplan") {
-      var tp = calcTokenPlan(model, promptTok, completionTok, cacheHitTok);
+      var tp = calcTokenPlan(model, promptTok, completionTok, cacheHitTok, at);
       return tp ? tp.credits : null;
     }
-    if (ch === "dashscope") return calcDashscope(model, promptTok, completionTok, cacheHitTok);
+    if (ch === "dashscope") return calcDashscope(model, promptTok, completionTok, cacheHitTok, at);
     if (isUsdChannel(ch)) return calcUsd(ch, model, promptTok, completionTok, cacheHitTok);
     var pt = promptTok || 0, ct = completionTok || 0;
-    var t = ch === "deepseek" ? priceTableFor(model) : (genericEntryFor(ch, model) || {}).table;
+    var t = ch === "deepseek" ? priceTableFor(model) : (genericEntryFor(ch, model, at) || {}).table;
     if (t && t.offPeak && t.offPeak.input != null && t.offPeak.output != null) {
-      var p = t.peak && isPeakHour(t) ? t.peak : t.offPeak;
+      var p = t.peak && isPeakHour(t, at, ch !== "deepseek") ? t.peak : t.offPeak;
       var hit = Math.max(0, Math.min(cacheHitTok || 0, pt));
       var inPrice = p.cacheHit != null ? p.cacheHit : p.input;
       return hit / 1e6 * inPrice + Math.max(0, pt - hit) / 1e6 * p.input + ct / 1e6 * p.output;
     }
-    var e = genericEntryFor(ch, model);
+    var e = genericEntryFor(ch, model, at);
     if (e && e.coef != null) return (pt + ct) * e.coef / 1e4;
     return null;
   }
-  function costUnitFor(channel, model) {
+  function costUnitFor(channel, model, at = Date.now()) {
     var ch = String(channel || "");
     if (ch === "afp") ch = "plan";
     if (!ch || ch === "plan") return "";
     if (ch === "deepseek" || ch === "dashscope") return "cny";
     if (isUsdChannel(ch)) return "usd";
     if (ch === "tokenplan") return "credits";
-    var e = genericEntryFor(ch, model);
+    var e = genericEntryFor(ch, model, at);
     return e && e.coef != null ? "plan" : "cny";
   }
   function channelHasPriceTable(ch) {
@@ -566,38 +577,28 @@
     }
     return false;
   }
-  function moneyFields(channel, model, promptTok, completionTok, cacheHitTok) {
+  function moneyFields(channel, model, promptTok, completionTok, cacheHitTok, at = Date.now()) {
     var ch = channel || "";
     var chN = ch === "afp" ? "plan" : ch;
-    var cost = calcCost(chN, model, promptTok, completionTok, cacheHitTok);
-    var afp = calcPlan(chN, model, promptTok, completionTok);
-    var alias = isAliasModel(model);
-    var afpRange = calcPlanRange(chN, model, promptTok, completionTok);
-    var tp = null, tpRange = null;
+    var cost = chN === "tokenplan" ? null : calcCost(chN, model, promptTok, completionTok, cacheHitTok, at);
+    var afp = calcPlan(chN, model, promptTok, completionTok, at);
+    var alias = chN === "plan" && isAliasModel(model);
+    var tp = null;
     if (chN === "tokenplan") {
-      tp = calcTokenPlan(model, promptTok, completionTok, cacheHitTok);
-      if (!tp) tpRange = calcTokenPlanRange(model, promptTok, completionTok, cacheHitTok);
+      tp = calcTokenPlan(model, promptTok, completionTok, cacheHitTok, at);
+      if (tp) cost = tp.credits;
     }
     return {
       channel: ch,
       afp,
       cost,
-      costUnit: costUnitFor(chN, model),
+      costUnit: costUnitFor(chN, model, at),
       aliasModel: alias,
-      afpLo: afpRange ? afpRange.lo : null,
-      afpHi: afpRange ? afpRange.hi : null,
-      // 路由别名：算不出具体值（别名为真且无精确系数）→ 用区间，不再笼统报"系数未知"
-      coefRange: !!afpRange,
-      // 渠道=套餐但模型不在系数表且不是路由别名 → 面板提示"系数未知"
-      coefMissing: chN === "plan" && afp == null && !afpRange,
-      // 渠道配过价表但这模型算不出钱 → 面板提示"无价表"（auto 有区间时不算缺）
-      priceMissing: channelHasPriceTable(chN) && cost == null && !tpRange,
+      coefMissing: chN === "plan" && afp == null,
+      priceMissing: channelHasPriceTable(chN) && cost == null,
       provider: store.activeLlm && store.activeLlm.providerId || "",
       // Token Plan 明细（其他渠道为 null，UI 判空渲染）
-      tp,
-      tpLo: tpRange ? tpRange.lo : null,
-      tpHi: tpRange ? tpRange.hi : null,
-      tpRange: !!tpRange
+      tp
     };
   }
 
@@ -647,9 +648,9 @@
   function creditsToCny(v) {
     return v == null || !isFinite(v) ? null : v / 100;
   }
-  function rebillNote(channel, cacheHitTok, model) {
+  function rebillNote(channel, cacheHitTok, model, at) {
     if (channel !== "plan" && channel !== "afp") return "";
-    var c = planCoef(model);
+    var c = planCoef(model, at);
     if (!c || !cacheHitTok || cacheHitTok <= 0) return "";
     var rebill = cacheHitTok * c / 1e4;
     if (rebill < 0.05) return "";
@@ -880,8 +881,13 @@
       var pt = usage.prompt_tokens, ct = usage.completion_tokens;
       var exact = obj.type === "turn_usage" && usage.estimated !== true;
       if (pt !== void 0 && !count(pt) || ct !== void 0 && !count(ct)) return null;
-      var hit = typeof usage.cache_read_tokens === "number" ? usage.cache_read_tokens : typeof usage.prompt_cache_hit_tokens === "number" ? usage.prompt_cache_hit_tokens : 0;
-      var mName = usage.model_name || model || "";
+      var hit = [
+        usage.cache_read_tokens,
+        usage.prompt_cache_hit_tokens,
+        usage.prompt_tokens_details?.cached_tokens,
+        usage.input_tokens_details?.cached_tokens
+      ].find(count) ?? 0;
+      var mName = [usage.model_name, usage.model, model].find((v) => typeof v === "string" && v.trim()) || "";
       var prov = typeof usage.provider_id === "string" ? usage.provider_id : "";
       if (count(pt) && count(ct)) {
         var total = count(usage.total_tokens) ? usage.total_tokens : pt + ct;
@@ -891,7 +897,11 @@
       }
       var it = usage.input_tokens, ot = usage.output_tokens;
       if (count(it) && count(ot)) {
-        return { generated: ot, total: it + ot, promptTokens: it, completionTokens: ot, cacheHit: 0, model: mName, provider: prov, exact };
+        if (count(usage.cache_read_input_tokens) || count(usage.cache_creation_input_tokens)) {
+          hit = count(usage.cache_read_input_tokens) ? usage.cache_read_input_tokens : 0;
+          it += hit + (count(usage.cache_creation_input_tokens) ? usage.cache_creation_input_tokens : 0);
+        }
+        return { generated: ot, total: it + ot, promptTokens: it, completionTokens: ot, cacheHit: Math.min(it, hit), model: mName, provider: prov, exact };
       }
     }
     return null;
@@ -949,27 +959,42 @@
   function providerBaseUrl(pid) {
     if (!pid) return "";
     var hit = store.providerMap[String(pid).toLowerCase()];
-    return hit || "";
+    return typeof hit === "string" ? hit : "";
   }
   function resolveChannel(providerId, baseUrl) {
     var pid = String(providerId || "").toLowerCase();
     var bu = String(baseUrl || "").toLowerCase();
-    if (/\/api\/coding(\/|$)/.test(bu) || /coding[_\-]?plan/.test(pid)) return "coding";
-    if (/agentplan|agent-plan|agent_plan/.test(pid) || /\/api\/plan\//.test(bu)) return "plan";
-    if (/token[-_]?plan/.test(pid) || bu.indexOf("token-plan.") >= 0 || bu.indexOf("maas.aliyuncs.com") >= 0) return "tokenplan";
-    if (pid === "deepseek" || pid.indexOf("deepseek") >= 0 || bu.indexOf("deepseek.com") >= 0) return "deepseek";
-    if (bu.indexOf("coding.dashscope") >= 0) return "coding";
-    if (bu.indexOf("dashscope.aliyuncs.com") >= 0 || /dashscope|bailian/.test(pid)) return "dashscope";
-    if (bu.indexOf("api.openai.com") >= 0 || pid.indexOf("openai") >= 0) return "openai";
-    if (bu.indexOf("api.anthropic.com") >= 0 || pid.indexOf("anthropic") >= 0) return "anthropic";
-    if (bu.indexOf("generativelanguage.googleapis.com") >= 0 || pid.indexOf("gemini") >= 0) return "google";
-    var _cc = customChannelOf(pid, bu);
-    if (_cc) return _cc;
-    if (pid) return "other";
-    return "";
+    if (bu) {
+      var url;
+      try {
+        url = new URL(bu);
+      } catch (e) {
+        return customChannelOf(pid, bu) || "other";
+      }
+      var host = url.hostname;
+      if (host === "coding.dashscope.aliyuncs.com" || /\/api\/coding(\/|$)/.test(url.pathname)) return "coding";
+      if (/^ark\.[\w-]+\.volces\.com$/.test(host) && /^\/api\/plan(\/|$)/.test(url.pathname)) return "plan";
+      if (host === "token-plan.cn-beijing.maas.aliyuncs.com") return "tokenplan";
+      if (host === "dashscope.aliyuncs.com") return "dashscope";
+      if (host === "api.deepseek.com") return "deepseek";
+      if (host === "api.openai.com" && pid !== "openai-chatgpt") return "openai";
+      if (host === "api.anthropic.com") return "anthropic";
+      if (host === "generativelanguage.googleapis.com") return "google";
+      return customChannelOf(pid, bu) || "other";
+    }
+    var custom = customChannelOf(pid, bu);
+    if (custom) return custom;
+    if (/coding[-_]?plan/.test(pid)) return "coding";
+    if (/^(?:ark[-_]?|volcengine(?:-cn)?[-_]?)?agent[-_]?plan(?:[-_]|$)/.test(pid)) return "plan";
+    if (/^(?:(?:aliyun|bailian|dashscope|qwen)[-_]?)?token[-_]?plan$/.test(pid)) return "tokenplan";
+    if (pid === "deepseek") return "deepseek";
+    if (pid === "dashscope" || pid === "bailian") return "dashscope";
+    if (pid === "openai-response") return "openai";
+    if (pid === "openai" || pid === "anthropic") return pid;
+    if (pid === "gemini" || pid === "google-gemini") return "google";
+    return pid ? "other" : "";
   }
   function currentChannel(provHint) {
-    var model = getCurrentModel();
     var cands = [
       { pid: provHint || "", src: "usage" },
       { pid: store.activeLlm && store.activeLlm.providerId || "", src: "active" }
@@ -979,7 +1004,6 @@
       var ch = resolveChannel(cands[i].pid, providerBaseUrl(cands[i].pid));
       if (ch) return { channel: ch, provider: cands[i].pid, src: cands[i].src };
     }
-    if (/deepseek/i.test(String(model || ""))) return { channel: "deepseek", provider: "", src: "model" };
     return { channel: "", provider: "", src: "" };
   }
   function apiHeaders() {
@@ -1011,7 +1035,15 @@
       }).then(function(j) {
         llmFetching = false;
         var llm = j && j.active_llm;
-        if (!llm || !llm.provider_id && !llm.model) return;
+        if (!j) return;
+        if (!llm || !llm.provider_id && !llm.model) {
+          store.activeLlm = null;
+          try {
+            localStorage.removeItem(ACTIVE_LLM_KEY);
+          } catch (e) {
+          }
+          return;
+        }
         store.activeLlm = { ts: Date.now(), providerId: llm.provider_id || "", model: llm.model || "" };
         try {
           localStorage.setItem(ACTIVE_LLM_KEY, JSON.stringify(store.activeLlm));
@@ -1029,14 +1061,12 @@
   var mapFetching = false;
   function maybeLoadProviderMap() {
     if (!store.activeLlm || !store.activeLlm.providerId) return;
-    var ch0 = resolveChannel(store.activeLlm.providerId, "");
-    if (ch0 === "plan" || ch0 === "deepseek" || ch0 === "coding" || ch0 === "tokenplan" || ch0 === "dashscope") return;
     var cached = null;
     try {
       cached = JSON.parse(localStorage.getItem(PROVIDER_MAP_KEY) || "null");
     } catch (e) {
     }
-    if (cached && cached.map && cached.ts && Date.now() - cached.ts < PROVIDER_MAP_TTL) {
+    if (cached && cached.map && cached.ts && Date.now() - cached.ts < PROVIDER_MAP_TTL && Object.hasOwnProperty.call(cached.map, store.activeLlm.providerId.toLowerCase())) {
       store.providerMap = cached.map;
       return;
     }
@@ -1048,11 +1078,21 @@
       }).then(function(j) {
         mapFetching = false;
         if (!Array.isArray(j)) return;
-        var map = {};
+        var map = /* @__PURE__ */ Object.create(null);
         for (var i = 0; i < j.length; i++) {
           var p = j[i] || {};
           var key = String(p.id || "").toLowerCase();
-          if (key) map[key] = p.base_url || "";
+          if (!key) continue;
+          if (!p.base_url) {
+            map[key] = "";
+            continue;
+          }
+          try {
+            var url = new URL(p.base_url);
+            map[key] = url.origin + url.pathname;
+          } catch (e) {
+            map[key] = "invalid";
+          }
         }
         store.providerMap = map;
         try {
@@ -1217,7 +1257,7 @@
   function loadLedger() {
     try {
       var a = JSON.parse(localStorage.getItem(LEDGER_KEY) || "[]");
-      return Array.isArray(a) ? a : [];
+      return Array.isArray(a) ? a.filter((e) => e && typeof e === "object") : [];
     } catch (e) {
       return [];
     }
@@ -1243,17 +1283,17 @@
       credits: r.costUnit === "credits" ? r.cost : null,
       cny: r.costUnit === "cny" ? r.cost : null,
       usd: r.costUnit === "usd" ? r.cost : null,
-      plan: r.afp != null ? r.afp : null
+      plan: r.costUnit === "plan" ? r.cost : r.afp ?? null
     };
   }
-  function appendLedger(sid, r) {
+  function appendLedger(sid, r, previousId = "") {
     if (!r || !(r.outputTokens > 0)) return;
     var a = loadLedger();
     var key = (sid || "") + "|" + (r.turnKey || r.messageId || "ts:" + (r.ts || 0));
     var hit = -1;
     for (var i = a.length - 1; i >= 0; i--) {
       var k = (a[i].sid || "") + "|" + (a[i].mid || "ts:" + (a[i].ts || 0));
-      if (k === key) {
+      if (k === key || previousId && a[i].sid === sid && (a[i].mid || "ts:" + a[i].ts) === previousId) {
         hit = i;
         break;
       }
@@ -1264,15 +1304,16 @@
     if (a.length > LEDGER_MAX) a = a.slice(a.length - LEDGER_MAX);
     saveLedger(a);
   }
-  function ledgerToday() {
+  function ledgerToday(channel = null) {
     var d = /* @__PURE__ */ new Date();
     d.setHours(0, 0, 0, 0);
     var start = d.getTime();
     var a = loadLedger();
-    var sum = { turns: 0, out: 0, credits: 0, cny: 0, usd: 0, plan: 0, byModel: {} };
+    var sum = { turns: 0, out: 0, credits: 0, cny: 0, usd: 0, plan: 0, byModel: /* @__PURE__ */ Object.create(null) };
     for (var i = 0; i < a.length; i++) {
       var e = a[i];
       if (!e || (e.ts || 0) < start) continue;
+      if (channel !== null && (e.channel === "afp" ? "plan" : e.channel) !== channel) continue;
       sum.turns++;
       sum.out += e.out || 0;
       if (e.credits != null) sum.credits += e.credits;
@@ -1299,14 +1340,14 @@
     }
     return st && st.channel || "";
   }
-  function burnRateOf(channel, model, speed, promptTok) {
+  function burnRateOf(channel, model, speed, promptTok, at = Date.now()) {
     if (!(speed > 0)) return null;
     var ch = String(channel || "");
     if (ch === "tokenplan") {
       var e = tokenplanEntryFor(model);
       if (!e) return null;
       var tier = tpTier(e, promptTok || 0).tier;
-      var f = tpFactor(e, Date.now()).factor;
+      var f = tpFactor(e, at).factor;
       return { value: speed * tier.output / 1e4 * 60 * f, unit: "credits/min" };
     }
     if (isUsdChannel(ch)) {
@@ -1318,10 +1359,10 @@
     var outPrice = null;
     if (ch === "deepseek") {
       var t = priceTableFor(model);
-      if (t) outPrice = (isPeakHour(t) && t.peak ? t.peak : t.offPeak).output;
+      if (t) outPrice = (isPeakHour(t, at) && t.peak ? t.peak : t.offPeak).output;
     } else if (ch === "dashscope") {
-      var de = tokenplanEntryFor(model);
-      if (de) outPrice = tpTier(de, promptTok || 0).tier.output * (de.bailianPeak && tpNightActive(Date.now()) ? de.night : 1);
+      var de = tokenplanEntryFor(model, true);
+      if (de) outPrice = tpTier(de, promptTok || 0).tier.output * bailianFactor(de, at);
     }
     if (outPrice == null) return null;
     return { value: speed * outPrice / 1e6 * 3600, unit: "\xA5/h" };
@@ -1356,14 +1397,8 @@
       cost: _m.cost,
       costUnit: _m.costUnit,
       afp: _m.afp,
-      afpLo: _m.afpLo,
-      afpHi: _m.afpHi,
-      coefRange: _m.coefRange,
-      // TokenPlan 明细 / auto 区间 / 燃烧率（其他渠道 tp=null，UI 判空）
+      // TokenPlan 明细 / 燃烧率（其他渠道 tp=null，UI 判空）
       tp: _m.tp,
-      tpLo: _m.tpLo,
-      tpHi: _m.tpHi,
-      tpRange: _m.tpRange,
       burnRate: burnRateOf(_ch, st.model, _speed, st.promptTokens)
     };
   }
@@ -1422,10 +1457,6 @@
       if (_last && _last.model) st.model = _last.model;
     }
     var _ch = currentChannel(st.providerUsage);
-    if (!_ch.channel) {
-      var _pr = loadLastResult(st.__sid);
-      if (_pr && _pr.channel) _ch = { channel: _pr.channel, provider: _pr.provider || "", src: "memory" };
-    }
     st.channel = _ch.channel;
     st.channelSrc = _ch.src || "";
     st.provider = _ch.provider || store.activeLlm && store.activeLlm.providerId || "";
@@ -1521,14 +1552,15 @@
     genSpeed = genTime > 0.05 ? measuredTokens / genTime : 0;
     if (measuredTokens > 0 && avg > peak) peak = avg;
     var costCompletion = st.finalUsage && st.finalUsage.completionTokens >= 0 && !implausible ? st.finalUsage.completionTokens : st.tokenCount + st.toolTokens + (st.replayTokens || 0);
-    var _money = moneyFields(st.channel, st.model, st.promptTokens, costCompletion, st.cacheHitTokens);
+    var finishedAt = Date.now();
+    var _money = moneyFields(st.channel, st.model, st.promptTokens, costCompletion, st.cacheHitTokens, finishedAt);
     st.lastResult = {
-      ts: Date.now(),
+      ts: finishedAt,
       ttft: st.attached ? 0 : st.ttft,
       // 中途接入的首字是回放首包，无意义
       tokens: st.tokenCount,
       outputTokens: costCompletion,
-      tokenSource: st.finalUsage && !implausible ? "usage" : "estimate",
+      tokenSource: st.finalUsage?.exact && !implausible ? "usage" : "estimate",
       messageId: st.messageId || "",
       originKnown: st.originKnown,
       snapshotFallback: st.snapshotFallback,
@@ -1555,16 +1587,9 @@
       provider: st.provider || _money.provider,
       coefMissing: _money.coefMissing,
       priceMissing: _money.priceMissing,
-      // 路由别名（ark-code-latest）只给区间
       aliasModel: _money.aliasModel,
-      afpLo: _money.afpLo,
-      afpHi: _money.afpHi,
-      coefRange: _money.coefRange,
-      // TokenPlan credits 三分量明细 / auto 参考区间（其他渠道为 null）
+      // TokenPlan credits 三分量明细（其他渠道为 null）
       tp: _money.tp,
-      tpLo: _money.tpLo,
-      tpHi: _money.tpHi,
-      tpRange: _money.tpRange,
       errMsg: st.errMsg || "",
       endCause: st.endCause || "",
       model: st.model,
@@ -2372,26 +2397,29 @@
     var previous = loadLastResult(sid);
     var meta = message.metadata || {};
     var end = Date.parse(meta.finished_at || meta.timestamp || "");
-    var turnKey = meta.original_id || message.id;
+    var turnKey = meta.original_id || (isFinite(end) ? "time:" + end + ":" + usage.total : message.id);
     var sameMeasuredTurn = previous && !previous.historyOnly && previous.outputTokens === usage.generated && previous.total === usage.total && (previous.turnKey === turnKey || Math.abs(previous.ts - end) < 2e3);
     if (sameMeasuredTurn) {
+      var oldKey = previous.turnKey || previous.messageId || "ts:" + previous.ts;
       previous.turnKey = turnKey;
+      appendLedger(sid, previous, oldKey);
       saveLastResult(sid, previous);
       return;
     }
     var startMeta = lastUser >= 0 ? messages[lastUser].metadata || {} : {};
     var start = Date.parse(startMeta.timestamp || "");
     if (previous && previous.messageId && end && previous.ts > end + 2e3) return;
-    var channel = currentChannel(usage.provider);
-    var money = moneyFields(channel.channel, usage.model, usage.promptTokens, usage.generated, usage.cacheHit);
+    var channel = usage.provider ? currentChannel(usage.provider) : { channel: "" };
+    var finishedAt = isFinite(end) ? end : Date.now();
+    var money = moneyFields(channel.channel, usage.model, usage.promptTokens, usage.generated, usage.cacheHit, finishedAt);
     var turnState = startMeta.metadata && startMeta.metadata.qwenpaw_turn_state;
     var aborted = /abort|cancel|stop/i.test(String(turnState && turnState.status || ""));
     var result = {
-      ts: isFinite(end) ? end : Date.now(),
+      ts: finishedAt,
       messageId: message.id,
       turnKey,
       historyOnly: true,
-      tokenSource: "usage",
+      tokenSource: usage.exact ? "usage" : "estimate",
       outputTokens: usage.generated,
       tokens: usage.generated,
       toolTokens: 0,
@@ -2410,13 +2438,7 @@
       coefMissing: money.coefMissing,
       priceMissing: money.priceMissing,
       aliasModel: money.aliasModel,
-      coefRange: money.coefRange,
-      afpLo: money.afpLo,
-      afpHi: money.afpHi,
       tp: money.tp,
-      tpLo: money.tpLo,
-      tpHi: money.tpHi,
-      tpRange: money.tpRange,
       status: aborted ? "abort" : DONE,
       endCause: aborted ? "user_stop" : "history",
       errMsg: "",
@@ -2449,9 +2471,6 @@
   }
   function applyBillingRetro(force) {
     try {
-      let tpSig = function(x) {
-        return x.tp ? x.tp.credits + ":" + x.tp.factor : x.tpRange ? "r:" + x.tpLo + ":" + x.tpHi : "n";
-      };
       var cur = currentChannel("");
       Object.keys(store.states).forEach(function(sid) {
         var st = store.states[sid];
@@ -2465,38 +2484,19 @@
       });
       var sid2 = getSessionId();
       var r = loadLastResult(sid2);
-      if (!r || typeof r !== "object") return;
-      if (r.provider) {
-        cur = {
-          channel: resolveChannel(r.provider, providerBaseUrl(r.provider)),
-          provider: r.provider,
-          src: r.channelSrc === "usage" ? "usage" : "memory"
-        };
-      }
+      if (!r || typeof r !== "object" || !r.provider) return;
+      cur = {
+        channel: resolveChannel(r.provider, providerBaseUrl(r.provider)),
+        provider: r.provider,
+        src: r.channelSrc === "usage" ? "usage" : "memory"
+      };
       if (!cur.channel) return;
       var stronger = channelRank(cur.src) > channelRank(r.channelSrc);
       var upgraded = !!force && (!r.channel || r.channel === "other") && cur.channel !== r.channel;
       if (!stronger && !upgraded) return;
       var pt = r.promptTokens != null ? r.promptTokens : (r.cacheHit || 0) + (r.cacheMiss || 0);
       var ct = r.costTokens != null ? r.costTokens : r.tokens;
-      var money = moneyFields(cur.channel, r.model, pt, ct, r.cacheHit || 0);
-      var before = [
-        r.cost == null ? "n" : r.cost,
-        r.afp == null ? "n" : r.afp,
-        r.channel || "",
-        r.afpLo == null ? "n" : r.afpLo,
-        r.afpHi == null ? "n" : r.afpHi,
-        tpSig(r)
-      ].join("|");
-      var after = [
-        money.cost == null ? "n" : money.cost,
-        money.afp == null ? "n" : money.afp,
-        money.channel,
-        money.afpLo == null ? "n" : money.afpLo,
-        money.afpHi == null ? "n" : money.afpHi,
-        tpSig(money)
-      ].join("|");
-      if (before === after) return;
+      var money = moneyFields(cur.channel, r.model, pt, ct, r.cacheHit || 0, r.ts);
       r.cost = money.cost;
       r.afp = money.afp;
       r.channel = money.channel;
@@ -2505,14 +2505,8 @@
       r.coefMissing = money.coefMissing;
       r.priceMissing = money.priceMissing;
       r.aliasModel = money.aliasModel;
-      r.afpLo = money.afpLo;
-      r.afpHi = money.afpHi;
       r.costUnit = money.costUnit;
-      r.coefRange = money.coefRange;
       r.tp = money.tp;
-      r.tpLo = money.tpLo;
-      r.tpHi = money.tpHi;
-      r.tpRange = money.tpRange;
       saveLastResult(sid2, r);
       appendLedger(sid2, r);
       renderer.refreshBarContent();
@@ -2571,7 +2565,10 @@
     #qp-token-speed-detail .qp-d-close { display:grid; place-items:center; width:30px; height:30px; border:1px solid #ffffff12; border-radius:9px; background:#ffffff05; color:#aebbd1; cursor:pointer; font-size:16px; line-height:1; }
     #qp-token-speed-detail .qp-d-close:hover { color:white; background:#ffffff14; }
     #qp-token-speed-detail button:focus-visible, #qp-token-speed-detail select:focus-visible { outline:2px solid var(--qp-mint); outline-offset:2px; }
-    /* hero \u4E09\u5361\uFF1A\u901F\u5EA6 / \u8F93\u51FA / \u8BA1\u8D39 */
+    /* \u65E0\u4EF7\u76EE\u65F6\u901F\u5EA6\u548C\u8F93\u51FA\u5E73\u5206\u6574\u884C\u3002 */
+    @media (min-width: 641px) {
+      #qp-token-speed-detail .qp-d-hero.compact { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
     #qp-token-speed-detail .qp-d-hero { display:grid; grid-template-columns:1.15fr 1fr 1.1fr; gap:10px; margin-bottom:12px; }
     #qp-token-speed-detail .qp-d-card { padding:16px 16px 13px; background:#ffffff04; border:1px solid #ffffff12; border-radius:15px; min-width:0; }
     #qp-token-speed-detail .qp-d-card.speed { background:linear-gradient(125deg,#2a5a5245,#1d324215); border-color:#7fe7c436; }
@@ -2723,16 +2720,11 @@
   }
   function channelTip(ch, provider) {
     var head = "\u8BA1\u8D39\u6E20\u9053\uFF1A" + channelLabel(ch) + (provider ? "\uFF08" + provider + "\uFF09" : "") + "\u3002";
-    if (ch === "plan" || ch === "afp") return head + "\u8D70\u5957\u9910\uFF08Agent Plan\uFF09\u6E20\u9053\uFF0C\u6309\u5957\u9910\u989D\u5EA6\u62B5\u6263\u2014\u2014\u540C\u4E00\u4E2A\u6A21\u578B\u540D\u5728\u6309\u91CF\u6E20\u9053\u662F\u4EBA\u6C11\u5E01\u8BA1\u8D39\uFF0C\u4E24\u8FB9\u8BA1\u8D39\u65B9\u5F0F\u4E92\u65A5\uFF0C\u6240\u4EE5\u53EA\u80FD\u6309\u6E20\u9053\u5224";
-    if (ch === "coding") return head + "\u8D70 Coding Plan \u6E20\u9053\uFF08\u5730\u5740 /api/coding/v3 \u6216 coding.dashscope.aliyuncs.com\uFF09\uFF0C\u6309\u8BF7\u6C42\u6B21\u6570\u8BA1\u3001\u4E0D\u662F token/\u989D\u5EA6\uFF0C\u4E2A\u4EBA\u7248\u65E0\u516C\u5F00\u7528\u91CF API \u2192 \u672C\u63D2\u4EF6\u53EA\u62A5 token\uFF0C\u4E0D\u62A5\u91D1\u989D";
-    if (ch === "deepseek") return head + "\u8D70 DeepSeek \u5B98\u65B9 API\uFF0C\u6309\u4EBA\u6C11\u5E01\u8BA1\u4EF7\uFF08\u5C16\u5CF0/\u4F4E\u8C37\u5355\u4EF7\u4E0D\u540C\uFF09";
-    if (ch === "tokenplan") return head + "\u8D70\u963F\u91CC\u4E91\u767E\u70BC Token Plan\uFF0C\u6309 Credits \u62B5\u6263\uFF1Acredits/\u4E07tok \u7684\u6570\u503C = \u5B98\u65B9\u520A\u4F8B\u4EF7 \u5143/\u767E\u4E07tok\uFF081 credit = 0.01 \u5143\u520A\u4F8B\u4EF7\uFF09\u3002\u5317\u4EAC\u65F6\u95F4 22:00\u201308:00 \u90E8\u5206\u6A21\u578B\u4EAB\u5B98\u65B9\u591C\u95F4\u6298\u6263\uFF08qwen3.8 \u7CFB 4 \u6298 / deepseek-v4 \u7CFB 5 \u6298\uFF09\uFF0Cqwen4-max-preview \u9884\u89C8\u671F\u53E6\u6709 2 \u6298\uFF1Bplus/flash \u7CFB\u6309\u8F93\u5165 token \u9636\u68AF\u8BA1\u4EF7";
-    if (ch === "dashscope") return head + "\u8D70\u963F\u91CC\u4E91\u767E\u70BC\u6309\u91CF\u4ED8\u8D39\uFF0C\u4EBA\u6C11\u5E01\u520A\u4F8B\u4EF7\u8BA1\u4EF7\uFF08DeepSeek \u7CFB\u6A21\u578B\u5206\u5FD9/\u95F2\u65F6\uFF0C\u5FD9 08:00\u201322:00 \u5317\u4EAC\uFF09\uFF1B\u4E0E Token Plan \u7684 Credits \u989D\u5EA6\u76F8\u4E92\u72EC\u7ACB\u3001\u4E0D\u4E92\u901A";
-    if (ch === "openai") return head + "\u8D70 OpenAI \u5B98\u65B9 API\uFF0C\u6309\u7F8E\u5143\u520A\u4F8B\u4EF7\u8BA1\u4EF7\uFF08\u6807\u51C6\u6863\uFF1Bgpt-5.4 \u7B49 >272K \u957F\u4E0A\u4E0B\u6587\u8F93\u5165/\u8F93\u51FA\u9636\u68AF\u52A0\u4EF7\uFF09\u3002\u91D1\u989D\u4E3A\u520A\u4F8B\u4EF7\u5FEB\u7167\uFF0C\u4EE5\u5B98\u65B9\u5B9E\u65F6\u9875\u4E3A\u51C6\uFF0C\u53EF\u7ECF\u8986\u76D6\u5C42\u4FEE\u6B63";
-    if (ch === "anthropic") return head + "\u8D70 Anthropic \u5B98\u65B9 API\uFF0C\u6309\u7F8E\u5143\u520A\u4F8B\u4EF7\u8BA1\u4EF7\uFF08\u7F13\u5B58\u547D\u4E2D\u6309\u8F93\u5165\u4EF7 1 \u6298\u4F30\uFF09\u3002\u91D1\u989D\u4E3A\u520A\u4F8B\u4EF7\u5FEB\u7167\uFF0C\u4EE5\u5B98\u65B9\u5B9E\u65F6\u9875\u4E3A\u51C6\uFF0C\u53EF\u7ECF\u8986\u76D6\u5C42\u4FEE\u6B63";
-    if (ch === "google") return head + "\u8D70 Google Gemini API\uFF0C\u6309\u7F8E\u5143\u520A\u4F8B\u4EF7\u8BA1\u4EF7\uFF08Pro \u7CFB >200K \u8F93\u5165\u9636\u68AF\u52A0\u4EF7\uFF09\u3002\u91D1\u989D\u4E3A\u520A\u4F8B\u4EF7\u5FEB\u7167\uFF0C\u4EE5\u5B98\u65B9\u5B9E\u65F6\u9875\u4E3A\u51C6\uFF0C\u53EF\u7ECF\u8986\u76D6\u5C42\u4FEE\u6B63";
-    if (ch === "other") return head + "\u4E0D\u662F\u5957\u9910/DeepSeek \u5B98\u65B9\u8FD9\u7C7B\u5185\u7F6E\u4EF7\u76EE\u6E20\u9053\uFF0C\u672C\u63D2\u4EF6\u6CA1\u6709\u8BE5\u6E20\u9053\u4EF7\u8868 \u2192 \u53EA\u62A5 token\uFF0C\u4E0D\u62A5\u91D1\u989D\uFF08\u53EF\u5728\u8986\u76D6\u5C42\u914D generic \u4EF7\u76EE\uFF09";
-    return head + "\u62FF\u4E0D\u5230 provider \u4FE1\u606F\uFF08usage.provider_id \u4E3A\u7A7A\u3001/api/models/active \u4E5F\u8BFB\u4E0D\u5230\uFF09\u2192 \u53EA\u62A5 token\uFF0C\u4E0D\u62A5\u91D1\u989D\u3002\u5B81\u53EF\u7A7A\u7740\uFF0C\u4E5F\u4E0D\u6309\u6A21\u578B\u540D\u731C\u4E00\u4E2A\u9519\u6570";
+    if (ch === "plan" || ch === "afp") return head + "\u6309\u4E2A\u4EBA\u7248\u6587\u672C\u7CFB\u6570\u8BA1\u7B97\u3002";
+    if (ch === "tokenplan") return head + "\u6309\u5317\u4EAC\u520A\u4F8B\u4EF7\u4F30\u7B97 Credits\u3002\u5343\u95EE 3.8 Max\u3001Flash \u591C\u95F4\u56DB\u6298\uFF0C\u90E8\u5206 DeepSeek \u6A21\u578B\u7A7A\u95F2\u65F6\u6BB5\u4E94\u6298\u3002";
+    if (ch === "deepseek" || ch === "dashscope") return head + "\u5CF0\u8C37\u6A21\u578B\u6309\u5317\u4EAC\u65F6\u95F4\u8BA1\u4EF7\uFF0C\u9AD8\u5CF0\u4E3A\u975E\u8282\u5047\u65E5\u5468\u4E00\u81F3\u5468\u4E94 9\u201312 \u70B9\u548C 14\u201318 \u70B9\u3002";
+    if (ch === "openai" || ch === "anthropic" || ch === "google") return head + "\u6309\u6807\u51C6\u6863\u7F8E\u5143\u520A\u4F8B\u4EF7\u4F30\u7B97\uFF0C\u4EC5\u8BA1\u6587\u672C\u8F93\u5165\u3001\u7F13\u5B58\u8BFB\u53D6\u548C\u8F93\u51FA\u3002";
+    return head;
   }
   function statusInfo(r, running) {
     if (running) return { text: "\u751F\u6210\u4E2D", tip: "\u6B63\u5728\u751F\u6210\uFF0C\u9762\u677F\u6BCF 600ms \u5C31\u5730\u5237\u65B0" };
@@ -2771,12 +2763,6 @@
     }
     if (r.afp != null && r.afp > 0) {
       return '<span class="qp-ts-item qp-ts-cost plan" title="\u5957\u9910\u62B5\u6263 ' + escHtml(fmtPlan(r.afp)) + ' \u989D\u5EA6"><span class="qp-ts-val">\u25A3 ' + fmtPlan(r.afp) + "</span></span>";
-    }
-    if (r.coefRange && r.afpLo != null) {
-      return '<span class="qp-ts-item qp-ts-cost plan" title="Auto \u8DEF\u7531\u6D3B\u52A8\u671F\u5916\uFF1A\u5957\u9910\u62B5\u6263\u53C2\u8003\u533A\u95F4"><span class="qp-ts-val">\u25A3 ' + fmtPlanRange({ lo: r.afpLo, hi: r.afpHi }) + "</span></span>";
-    }
-    if (r.tpRange && r.tpLo != null) {
-      return '<span class="qp-ts-item qp-ts-cost credits" title="auto \u8DEF\u7531\uFF1A\u5168\u8868\u5F53\u524D\u65F6\u523B Credits \u53C2\u8003\u533A\u95F4"><span class="qp-ts-val">\u25C8 ' + fmtCredits(r.tpLo) + "~" + fmtCredits(r.tpHi) + "</span></span>";
     }
     return "";
   }
@@ -2927,33 +2913,20 @@
       cap = escHtml(channelLabel(r.channel));
       if (r.channel === "deepseek") {
         var t = priceTableFor(r.model);
-        if (t) cap += " \xB7 " + (isPeakHour(t) ? "\u5C16\u5CF0\u65F6\u6BB5" : "\u4F4E\u8C37\u65F6\u6BB5");
+        if (t) cap += " \xB7 " + (isPeakHour(t, r.ts || Date.now()) ? "\u5C16\u5CF0\u65F6\u6BB5" : "\u4F4E\u8C37\u65F6\u6BB5");
       }
     } else if (r.afp != null && r.afp > 0) {
       label = "\u5957\u9910\u62B5\u6263";
       num = fmtPlan(r.afp) + "<small>\u989D\u5EA6</small>";
       cap = "\u7CFB\u6570\u8BA1\u8D39 \xB7 " + escHtml(channelLabel(r.channel));
-    } else if (r.coefRange && r.afpLo != null) {
-      label = "\u5957\u9910\u62B5\u6263 \xB7 \u53C2\u8003";
-      num = fmtPlanRange({ lo: r.afpLo, hi: r.afpHi }) + "<small>\u989D\u5EA6</small>";
-      cap = "Auto \u8DEF\u7531 \xB7 \u6D3B\u52A8\u671F\u5916\u53C2\u8003\u533A\u95F4";
-    } else if (r.tpRange && r.tpLo != null) {
-      cls = " credits";
-      label = "Credits \xB7 \u53C2\u8003";
-      num = fmtCredits(r.tpLo) + "~" + fmtCredits(r.tpHi) + "<small>credits</small>";
-      cap = "auto \u8DEF\u7531 \xB7 \u5168\u8868\u5F53\u524D\u65F6\u523B\u533A\u95F4";
-    } else {
-      label = "\u8BA1\u8D39";
-      num = "\u2014";
-      cap = r.coefMissing ? "\u7CFB\u6570\u672A\u77E5" : r.priceMissing ? "\u65E0\u4EF7\u8868" : "\u6E20\u9053\u672A\u8BC6\u522B";
-    }
-    return '<div class="qp-d-card bill' + cls + '"><div class="qp-d-label">' + label + '</div><div class="qp-d-number">' + num + '</div><div class="qp-d-caption">' + cap + "</div></div>";
+    } else return "";
+    return '<div class="qp-d-card bill' + cls + '" title="' + escHtml(channelTip(r.channel, r.provider)) + '"><div class="qp-d-label">' + label + '</div><div class="qp-d-number">' + num + '</div><div class="qp-d-caption">' + cap + "</div></div>";
   }
   function tpBreakdownHtml(r) {
-    if (!r.tp) return "";
+    if (r.channel !== "tokenplan" || !r.tp) return "";
     var t = r.tp, sum = Math.max(t.input + t.cache + t.output, 1e-9);
     function bar(label, v, cls) {
-      var pct = Math.max(2, Math.round(v / sum * 100));
+      var pct = v > 0 ? Math.max(2, Math.round(v / sum * 100)) : 0;
       return '<div class="qp-tp-row"><span class="qp-tp-l">' + label + '</span><span class="qp-tp-track"><span class="qp-tp-fill ' + cls + '" style="width:' + pct + '%"></span></span><span class="qp-tp-v">' + fmtCredits(v) + "</span></div>";
     }
     var notes = [];
@@ -2976,16 +2949,17 @@
       return false;
     }
   }
-  function ledgerHtml() {
-    var s = ledgerToday();
+  function ledgerHtml(channel) {
+    if (!channel) return "";
+    var s = ledgerToday(channel === "afp" ? "plan" : channel);
     if (!s.turns) return "";
     var parts = ["<span>" + s.turns + " \u56DE\u5408</span>", "<span>\u8F93\u51FA " + fmtNum(s.out) + " tok</span>"];
-    if (s.credits > 0) parts.push('<span class="qp-lg-cr">\u25C8 ' + fmtCredits(s.credits) + " credits</span>");
+    if (channel === "tokenplan" && s.credits > 0) parts.push('<span class="qp-lg-cr">\u25C8 ' + fmtCredits(s.credits) + " credits</span>");
     if (s.cny > 0) parts.push('<span class="qp-lg-cny">' + fmtMoney(s.cny, "\xA5") + "</span>");
     if (s.usd > 0) parts.push('<span class="qp-lg-usd">' + fmtMoney(s.usd, "$") + "</span>");
     if (s.plan > 0) parts.push('<span class="qp-lg-plan">\u25A3 ' + fmtPlan(s.plan) + " \u989D\u5EA6</span>");
     var tierSel = "";
-    if (s.credits > 0) {
+    if (channel === "tokenplan" && s.credits > 0) {
       if (amortOn()) {
         var cur = tpTierPref(), plan = null, i;
         for (i = 0; i < TP_PLANS.length; i++) if (TP_PLANS[i].id === cur) plan = TP_PLANS[i];
@@ -3007,7 +2981,7 @@
       var b = s.byModel[m];
       return '<span class="qp-lg-m" title="' + b.turns + " \u56DE\u5408 \xB7 \u8F93\u51FA " + Math.round(b.out) + ' tok">' + escHtml(m) + " \xB7 " + fmtNum(b.out) + "</span>";
     }).join("");
-    return '<div class="qp-d-section">\u4ECA\u65E5\u6D88\u8017<small>\u672C\u5730\u8D26\u672C \xB7 \u4EC5\u672C\u673A\u7EDF\u8BA1</small>' + tierSel + '</div><div class="qp-lg"><div class="qp-lg-sum">' + parts.join("") + "</div>" + (mhtml ? '<div class="qp-lg-models">' + mhtml + "</div>" : "") + "</div>";
+    return '<div class="qp-d-section">\u4ECA\u65E5\u6D88\u8017<small>\u5F53\u524D\u6E20\u9053 \xB7 \u672C\u673A</small>' + tierSel + '</div><div class="qp-lg"><div class="qp-lg-sum">' + parts.join("") + "</div>" + (mhtml ? '<div class="qp-lg-models">' + mhtml + "</div>" : "") + "</div>";
   }
   function buildDetailHead(r) {
     var segs = r.segments || [], running = r.status === "running", info = statusInfo(r, running);
@@ -3024,20 +2998,20 @@
     }
     var note = r.attached ? '<div class="qp-d-note" title="' + ATTACH_TIP + '">\u4E2D\u9014\u63A5\u5165 \xB7 \u56DE\u653E ' + fmtNum(r.replayTokens || 0) + " tok \u4E0D\u8BA1\u901F</div>" : "";
     if (!running && r.status !== DONE) note += '<div class="qp-d-note">' + escHtml(r.errMsg || info.tip) + "</div>";
-    var usage = row("\u8F93\u5165\u7528\u91CF", r.promptTokens != null ? fmtNum(r.promptTokens) + " tok" : "\u2014", "\u540E\u7AEF\u8BB0\u5F55\u7684\u672C\u8F6E\u7D2F\u8BA1\u8F93\u5165\u7528\u91CF\uFF0C\u53EF\u80FD\u5305\u542B\u591A\u6B21\u5DE5\u5177\u7EED\u8F6E") + row("\u8F93\u5165 + \u8F93\u51FA", r.total ? fmtNum(r.total) + " tok" : "\u2014", "\u540E\u7AEF\u672C\u8F6E\u7D2F\u8BA1\u603B\u7528\u91CF\uFF0C\u4E0D\u7B49\u4E8E\u65B0\u589E\u8F93\u51FA\u91CF") + row("\u5DE5\u5177\u53C2\u6570 \xB7 \u542B\u5728\u8F93\u51FA\u5185", r.toolTokens > 0 ? "\u2248" + fmtNum(r.toolTokens) + " tok" : "\u2014", "\u5DE5\u5177\u53C2\u6570\u662F\u8F93\u51FA\u7684\u4E00\u90E8\u5206\uFF1B\u62C6\u5206\u91CF\u4E3A\u6821\u51C6\u540E\u7684\u4F30\u7B97\uFF0C\u4E0D\u4E0E\u8F93\u51FA\u603B\u91CF\u91CD\u590D\u76F8\u52A0") + row("\u7F13\u5B58\u547D\u4E2D \xB7 \u542B\u5728\u8F93\u5165\u5185", r.cacheHit > 0 ? fmtNum(r.cacheHit) + " tok" : "\u2014");
-    if (r.afp != null && r.afp > 0) usage += row("\u5957\u9910\u62B5\u6263", fmtPlan(r.afp) + " \u989D\u5EA6", channelTip(r.channel, r.provider)) + row("\u5176\u4E2D\u7F13\u5B58\u91CD\u8BA1", rebillNote(r.channel, r.cacheHit, r.model).replace(/[（）]/g, "").replace("\u7F13\u5B58\u91CD\u8BA1 ", "") || "\u2014");
-    if (r.cost != null) usage += r.costUnit === "plan" ? row("\u5957\u9910\u62B5\u6263", fmtMoney(r.cost, "") + " \u989D\u5EA6", channelTip(r.channel, r.provider)) : r.costUnit === "credits" ? row("Credits \u6D88\u8017", fmtCredits(r.cost) + " credits", channelTip(r.channel, r.provider)) : r.costUnit === "usd" ? row("\u8D39\u7528", fmtMoney(r.cost, "$"), channelTip(r.channel, r.provider)) : row("\u8D39\u7528", fmtMoney(r.cost, "\xA5"), channelTip(r.channel, r.provider));
-    if (r.coefRange && r.afpLo != null) usage += row("\u5957\u9910\u62B5\u6263 \xB7 \u53C2\u8003", fmtPlanRange({ lo: r.afpLo, hi: r.afpHi }), ALIAS_TIP);
-    if (r.tpRange && r.tpLo != null) usage += row("Credits \xB7 \u53C2\u8003", fmtCredits(r.tpLo) + "~" + fmtCredits(r.tpHi) + " credits", "auto \u667A\u80FD\u8DEF\u7531\u5E95\u5C42\u6A21\u578B\u4E0D\u5B9A\uFF0C\u6309\u5168\u8868\u5F53\u524D\u65F6\u523B\u7ED9\u53C2\u8003\u533A\u95F4");
-    if (r.coefMissing || r.priceMissing || !r.channel) usage += row("\u8BA1\u8D39", r.coefMissing ? "\u7CFB\u6570\u672A\u77E5" : r.priceMissing ? "\u65E0\u4EF7\u8868" : "\u6E20\u9053\u672A\u8BC6\u522B", channelTip(r.channel, r.provider));
+    var usage = row("\u8F93\u5165\u7528\u91CF", r.promptTokens != null ? fmtNum(r.promptTokens) + " tok" : "\u2014", "\u540E\u7AEF\u8BB0\u5F55\u7684\u672C\u8F6E\u7D2F\u8BA1\u8F93\u5165\u7528\u91CF\uFF0C\u53EF\u80FD\u5305\u542B\u591A\u6B21\u5DE5\u5177\u7EED\u8F6E") + row("\u8F93\u5165 + \u8F93\u51FA", r.total ? fmtNum(r.total) + " tok" : "\u2014", "\u540E\u7AEF\u672C\u8F6E\u7D2F\u8BA1\u603B\u7528\u91CF\uFF0C\u4E0D\u7B49\u4E8E\u65B0\u589E\u8F93\u51FA\u91CF") + (r.toolTokens > 0 ? row("\u5DE5\u5177\u53C2\u6570 \xB7 \u542B\u5728\u8F93\u51FA\u5185", "\u2248" + fmtNum(r.toolTokens) + " tok") : "") + (r.cacheHit > 0 ? row("\u7F13\u5B58\u547D\u4E2D \xB7 \u542B\u5728\u8F93\u5165\u5185", fmtNum(r.cacheHit) + " tok") : "");
+    if (r.afp > 0 && r.cacheHit > 0) {
+      var rebill = rebillNote(r.channel, r.cacheHit, r.model, r.ts || Date.now());
+      if (rebill) usage += row("\u7F13\u5B58\u62B5\u6263", rebill.replace(/[（）]/g, "").replace("\u7F13\u5B58\u91CD\u8BA1 ", "") + " \u989D\u5EA6");
+    }
+    var bill = billingCardHtml(r);
     var observed = !r.historyOnly && speed > 0;
     var speedNote = r.historyOnly ? "\u5386\u53F2\u4EC5\u6062\u590D\u7528\u91CF\uFF0C\u672A\u89C2\u6D4B\u751F\u6210\u901F\u5EA6" : r.attached ? "\u4EC5\u7EDF\u8BA1\u63A5\u5165\u540E\u6709\u6548\u751F\u6210\uFF0C\u56DE\u653E\u4E0D\u8BA1\u901F" : "\u6392\u9664\u9996\u5B57\u3001\u5DE5\u5177\u7B49\u5F85\u53CA\u7F13\u51B2\u51B2\u5237";
     var burnHtml = "";
-    if (running && r.burnRate && r.burnRate.value > 0) {
+    if (bill && running && r.burnRate && r.burnRate.value > 0) {
       burnHtml = '<div class="qp-d-burn">\u71C3\u70E7\u7387 \u2248' + (r.burnRate.unit === "credits/min" ? fmtCredits(r.burnRate.value) + " credits/min" : r.burnRate.unit === "usd/min" ? fmtMoney(r.burnRate.value, "$") + "/min" : fmtMoney(r.burnRate.value, "\xA5") + "/h") + "</div>";
     }
     var sparkHtml = running ? buildSparkline(r.speedHist) : "";
-    var html = '<div class="qp-d-title"><div><div class="qp-d-eyebrow">TOKEN SPEED</div><div class="qp-d-heading" id="qp-d-heading">\u672C\u8F6E\u751F\u6210\u6982\u89C8</div><div class="qp-d-meta">' + escHtml(r.model || "\u672A\u77E5\u6A21\u578B") + (r.aliasModel ? " \xB7 Auto" : "") + " \xB7 " + channelLabel(r.channel) + (fmtAge(r) ? " \xB7 " + fmtAge(r) : "") + '</div></div><div class="qp-d-tools"><span class="qp-d-badge ' + escHtml(r.status) + '" title="' + escHtml(info.tip) + '">' + info.text + '</span><button type="button" class="qp-d-close" id="qp-d-close" aria-label="\u5173\u95ED\u751F\u6210\u8BE6\u60C5">\xD7</button></div></div>' + note + '<div class="qp-d-hero"><div class="qp-d-card speed"><div class="qp-d-label">' + (running ? "\u5B9E\u65F6\u751F\u6210\u901F\u5EA6" : "\u6709\u6548\u751F\u6210\u901F\u5EA6") + '<span class="qp-d-tag">' + (r.historyOnly ? "\u672A\u89C2\u6D4B" : "\u89C2\u6D4B\u4F30\u7B97") + '</span></div><div class="qp-d-number">' + (observed ? fmtSpeed(speed) : "\u2014") + "<small>tok/s</small></div>" + sparkHtml + '<div class="qp-d-caption">' + speedNote + "</div>" + burnHtml + '</div><div class="qp-d-card"><div class="qp-d-label">\u672C\u8F6E\u8F93\u51FA<span class="qp-d-tag">' + (estimated ? "\u4F30\u7B97" : "\u540E\u7AEF\u7528\u91CF") + '</span></div><div class="qp-d-number" title="' + Math.round(total).toLocaleString("zh-CN") + ' tok">' + (estimated ? "\u2248" : "") + fmtNum(total) + '<small>tok</small></div><div class="qp-d-caption">\u542B\u6B63\u6587\u3001\u601D\u8003\u4E0E\u5DE5\u5177\u53C2\u6570</div></div>' + billingCardHtml(r) + '</div><div class="qp-d-timings">' + time("\u9996\u5B57\u7B49\u5F85", r.attached || r.historyOnly ? "\u2014" : fmtMs(r.ttft), "\u4ECE\u63D0\u4EA4\u8BF7\u6C42\u5230\u9996\u4E2A\u8F93\u51FA\u5230\u8FBE") + time("\u5DE5\u5177 / \u7A7A\u95F2\u7B49\u5F85", waitValue(r.pauseSec), "\u5DF2\u89C2\u6D4B\u5DE5\u5177\u6267\u884C\u4E0E\u6BB5\u95F4\u7A7A\u95F2\u7B49\u5F85") + time("\u5DE5\u5177\u540E\u6A21\u578B\u7B49\u5F85", waitValue(r.modelWaitSec), "\u5DE5\u5177\u7ED3\u675F\u5230\u4E0B\u4E00\u6B21\u6B63\u6587\u6216\u601D\u8003\u5230\u8FBE\uFF0C\u5355\u5217\u8BB0\u5F55") + time(r.originKnown === false ? "\u63A5\u5165\u540E\u89C2\u5BDF" : "\u603B\u8017\u65F6", r.secondsKnown === false || r.seconds == null ? "\u2014" : fmtSec(r.seconds), "\u4ECE\u8BF7\u6C42\u5F00\u59CB\u5230\u7ED3\u675F\uFF1B\u4E2D\u9014\u63A5\u5165\u65F6\u4E3A\u5DF2\u89C2\u6D4B\u65F6\u957F") + '</div><div class="qp-d-section">\u7528\u91CF\u4E0E\u8BA1\u8D39<small>\u62C6\u5206\u9879\u5DF2\u5305\u542B\u5728\u603B\u91CF\u5185</small></div><div class="qp-d-usage">' + usage + "</div>" + tpBreakdownHtml(r) + ledgerHtml() + '<div class="qp-d-explain">' + (estimated ? "\u2248 \u8868\u793A\u4F30\u7B97\u3002\u8F93\u51FA\u603B\u91CF\u5728\u540E\u7AEF\u7528\u91CF\u5230\u8FBE\u540E\u6821\u51C6\uFF1B\u901F\u5EA6\u4E0E\u8F93\u51FA\u62C6\u5206\u4ECD\u4E3A\u89C2\u6D4B\u4F30\u7B97\u3002" : "\u8F93\u51FA\u603B\u91CF\u53D6\u540E\u7AEF\u7528\u91CF\uFF1B\u5E26 \u2248 \u7684\u901F\u5EA6\u4E0E\u62C6\u5206\u9879\u4E3A\u89C2\u6D4B\u4F30\u7B97\u3002") + "</div>";
+    var html = '<div class="qp-d-title"><div><div class="qp-d-eyebrow">TOKEN SPEED</div><div class="qp-d-heading" id="qp-d-heading">\u672C\u8F6E\u751F\u6210\u6982\u89C8</div><div class="qp-d-meta">' + escHtml(r.model || "\u672A\u77E5\u6A21\u578B") + (bill && r.aliasModel && r.model !== "auto" ? " \xB7 Auto" : "") + (bill ? " \xB7 " + channelLabel(r.channel) : "") + (fmtAge(r) ? " \xB7 " + fmtAge(r) : "") + '</div></div><div class="qp-d-tools"><span class="qp-d-badge ' + escHtml(r.status) + '" title="' + escHtml(info.tip) + '">' + info.text + '</span><button type="button" class="qp-d-close" id="qp-d-close" aria-label="\u5173\u95ED\u751F\u6210\u8BE6\u60C5">\xD7</button></div></div>' + note + '<div class="qp-d-hero' + (bill ? "" : " compact") + '"><div class="qp-d-card speed"><div class="qp-d-label">' + (running ? "\u5B9E\u65F6\u751F\u6210\u901F\u5EA6" : "\u6709\u6548\u751F\u6210\u901F\u5EA6") + '<span class="qp-d-tag">' + (r.historyOnly ? "\u672A\u89C2\u6D4B" : "\u89C2\u6D4B\u4F30\u7B97") + '</span></div><div class="qp-d-number">' + (observed ? fmtSpeed(speed) : "\u2014") + "<small>tok/s</small></div>" + sparkHtml + '<div class="qp-d-caption">' + speedNote + "</div>" + burnHtml + '</div><div class="qp-d-card"><div class="qp-d-label">\u672C\u8F6E\u8F93\u51FA<span class="qp-d-tag">' + (estimated ? "\u4F30\u7B97" : "\u540E\u7AEF\u7528\u91CF") + '</span></div><div class="qp-d-number" title="' + Math.round(total).toLocaleString("zh-CN") + ' tok">' + (estimated ? "\u2248" : "") + fmtNum(total) + '<small>tok</small></div><div class="qp-d-caption">\u542B\u6B63\u6587\u3001\u601D\u8003\u4E0E\u5DE5\u5177\u53C2\u6570</div></div>' + bill + '</div><div class="qp-d-timings">' + time("\u9996\u5B57\u7B49\u5F85", r.attached || r.historyOnly ? "\u2014" : fmtMs(r.ttft), "\u4ECE\u63D0\u4EA4\u8BF7\u6C42\u5230\u9996\u4E2A\u8F93\u51FA\u5230\u8FBE") + time("\u5DE5\u5177 / \u7A7A\u95F2\u7B49\u5F85", waitValue(r.pauseSec), "\u5DF2\u89C2\u6D4B\u5DE5\u5177\u6267\u884C\u4E0E\u6BB5\u95F4\u7A7A\u95F2\u7B49\u5F85") + time("\u5DE5\u5177\u540E\u6A21\u578B\u7B49\u5F85", waitValue(r.modelWaitSec), "\u5DE5\u5177\u7ED3\u675F\u5230\u4E0B\u4E00\u6B21\u6B63\u6587\u6216\u601D\u8003\u5230\u8FBE\uFF0C\u5355\u5217\u8BB0\u5F55") + time(r.originKnown === false ? "\u63A5\u5165\u540E\u89C2\u5BDF" : "\u603B\u8017\u65F6", r.secondsKnown === false || r.seconds == null ? "\u2014" : fmtSec(r.seconds), "\u4ECE\u8BF7\u6C42\u5F00\u59CB\u5230\u7ED3\u675F\uFF1B\u4E2D\u9014\u63A5\u5165\u65F6\u4E3A\u5DF2\u89C2\u6D4B\u65F6\u957F") + '</div><div class="qp-d-section">' + (bill ? "\u7528\u91CF\u4E0E\u8BA1\u8D39" : "\u7528\u91CF") + '<small>\u62C6\u5206\u9879\u5DF2\u5305\u542B\u5728\u603B\u91CF\u5185</small></div><div class="qp-d-usage">' + usage + "</div>" + (bill ? tpBreakdownHtml(r) + ledgerHtml(r.channel) : "") + '<div class="qp-d-explain">' + (estimated ? "\u2248 \u8868\u793A\u4F30\u7B97\u3002\u8F93\u51FA\u603B\u91CF\u5728\u540E\u7AEF\u7528\u91CF\u5230\u8FBE\u540E\u6821\u51C6\uFF1B\u901F\u5EA6\u4E0E\u8F93\u51FA\u62C6\u5206\u4ECD\u4E3A\u89C2\u6D4B\u4F30\u7B97\u3002" : "\u8F93\u51FA\u603B\u91CF\u53D6\u540E\u7AEF\u7528\u91CF\uFF1B\u5E26 \u2248 \u7684\u901F\u5EA6\u4E0E\u62C6\u5206\u9879\u4E3A\u89C2\u6D4B\u4F30\u7B97\u3002") + "</div>";
     if (!r.historyOnly) html += '<div class="qp-d-section">\u751F\u6210\u5206\u6BB5<small title="' + escHtml(AVG_TIP) + '">' + segs.length + " \u6BB5" + (r.peak > 0 ? " \xB7 \u5CF0\u503C " + fmtSpeed(r.peak) + " tok/s" : "") + (r.avg > 0 ? " \xB7 \u5168\u7A0B\u5747\u901F " + fmtSpeed(r.avg) + " tok/s" : "") + '</small></div><div class="qp-d-chart">' + buildDetailChart(segs) + "</div>";
     if (segs.length) html += '<div class="qp-d-segtitle"><span>\u5206\u6BB5</span><span>\u8F93\u51FA\u91CF \u2248</span><span>\u6709\u6548\u65F6\u957F</span><span>\u751F\u6210\u901F\u5EA6 \u2248</span></div>';
     return html;
@@ -3131,14 +3105,8 @@
       coefMissing: _money.coefMissing,
       priceMissing: _money.priceMissing,
       aliasModel: _money.aliasModel,
-      afpLo: _money.afpLo,
-      afpHi: _money.afpHi,
-      coefRange: _money.coefRange,
-      // TokenPlan 明细 / auto 区间 / 燃烧率 / sparkline 采样
+      // TokenPlan 明细 / 燃烧率 / sparkline 采样
       tp: _money.tp,
-      tpLo: _money.tpLo,
-      tpHi: _money.tpHi,
-      tpRange: _money.tpRange,
       burnRate: burnRateOf(_ch, st.model, st.lastSpeed || 0, st.promptTokens),
       speedHist: st.speedHist ? st.speedHist.slice() : [],
       // 不变量——峰值不可能低于平均（与 endTurn 同款兜底；此处 avg/peak 同为 wall-clock 口径）
@@ -3208,8 +3176,10 @@
     var headEl = p.querySelector(".qp-d-head");
     if (headEl) headEl.innerHTML = buildDetailHead(snap);
     bindDetailClose(p);
-    bindTierSelect();
-    bindAmortToggle();
+    if (snap.channel === "tokenplan") {
+      bindTierSelect();
+      bindAmortToggle();
+    }
     var box = p.querySelector(".qp-d-segs");
     if (box) syncSegs(box, snap.segments || [], !!live);
     p.scrollTop = top;
@@ -3527,7 +3497,7 @@
     "use strict";
     if (window.__qpTokenSpeedLoaded) return;
     window.__qpTokenSpeedLoaded = true;
-    window.__qpTokenSpeedVersion = "2.1.0";
+    window.__qpTokenSpeedVersion = "2.2.0";
     if (typeof window !== "undefined") patchFetch();
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", init);

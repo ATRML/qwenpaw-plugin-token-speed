@@ -9,7 +9,6 @@
 // 共享可变态 activeLlm / providerMap 已移入 store.js。
 import { store } from "./store.js";
 import { customChannelOf } from "./pricing.js";
-import { getCurrentModel } from "./model.js";
 import { applyBillingRetro } from "./stream.js";
 
 var ACTIVE_LLM_KEY = "qp_token_speed_active_llm"; // {ts, providerId, model}
@@ -23,39 +22,43 @@ export var FLUSH_TIP = "本回合出现过「批量冲刷」：单个事件一�
 export function providerBaseUrl(pid) {
   if (!pid) return "";
   var hit = store.providerMap[String(pid).toLowerCase()];
-  return hit || "";
+  return typeof hit === "string" ? hit : "";
 }
 
 // 渠道判定：只认 provider 证据，拿不到证据返回 ""（而不是默认套餐抵扣——那正是旧 bug）
 export function resolveChannel(providerId, baseUrl) {
   var pid = String(providerId || "").toLowerCase();
   var bu = String(baseUrl || "").toLowerCase();
-  // 顺序关键：/api/coding 必须在 /api/plan 前判
-  if (/\/api\/coding(\/|$)/.test(bu) || /coding[_\-]?plan/.test(pid)) return "coding";
-  if (/agentplan|agent-plan|agent_plan/.test(pid) || /\/api\/plan\//.test(bu)) return "plan";
-  // 阿里云百炼 Token Plan：专属端点 token-plan.<region>.maas.aliyuncs.com，或 provider 名含 tokenplan。
-  // base_url 证据优先——同一个 qwen 模型名在百炼按量/Token Plan/其他渠道都在卖，只认端点不认名字
-  if (/token[-_]?plan/.test(pid) || bu.indexOf("token-plan.") >= 0 || bu.indexOf("maas.aliyuncs.com") >= 0) return "tokenplan";
-  if (pid === "deepseek" || pid.indexOf("deepseek") >= 0 || bu.indexOf("deepseek.com") >= 0) return "deepseek";
-  // 阿里云 Coding Plan 专属端点 coding.dashscope.aliyuncs.com（与 /api/coding 同渠道，不套金额表）
-  if (bu.indexOf("coding.dashscope") >= 0) return "coding";
-  // 百炼按量付费（dashscope.aliyuncs.com 通用端点 / provider 名含 dashscope|bailian）：人民币刊例价计价
-  if (bu.indexOf("dashscope.aliyuncs.com") >= 0 || /dashscope|bailian/.test(pid)) return "dashscope";
-  // 通用 USD 渠道：只认 provider/端点证据，不做模型名兜底（避免把第三方转售误判成官方刊例价）。
-  // Google 仅认 Gemini API 端点或 gemini provider 名；Vertex（aiplatform）价不同，不在此列。
-  if (bu.indexOf("api.openai.com") >= 0 || pid.indexOf("openai") >= 0) return "openai";
-  if (bu.indexOf("api.anthropic.com") >= 0 || pid.indexOf("anthropic") >= 0) return "anthropic";
-  if (bu.indexOf("generativelanguage.googleapis.com") >= 0 || pid.indexOf("gemini") >= 0) return "google";
-  // 自定义渠道映射（纯数据：PRICING.customChannels，可经 localStorage 覆盖层注入）
-  var _cc = customChannelOf(pid, bu);
-  if (_cc) return _cc;
-  if (pid) return "other";
-  return "";
+  // 先核对端点。第三方 OpenAI 兼容网关、普通 MAAS 端点不能靠名字套用官方价格。
+  if (bu) {
+    var url;
+    try { url = new URL(bu); } catch (e) { return customChannelOf(pid, bu) || "other"; }
+    var host = url.hostname;
+    if (host === "coding.dashscope.aliyuncs.com" || /\/api\/coding(\/|$)/.test(url.pathname)) return "coding";
+    if (/^ark\.[\w-]+\.volces\.com$/.test(host) && /^\/api\/plan(\/|$)/.test(url.pathname)) return "plan";
+    if (host === "token-plan.cn-beijing.maas.aliyuncs.com") return "tokenplan";
+    if (host === "dashscope.aliyuncs.com") return "dashscope";
+    if (host === "api.deepseek.com") return "deepseek";
+    if (host === "api.openai.com" && pid !== "openai-chatgpt") return "openai";
+    if (host === "api.anthropic.com") return "anthropic";
+    if (host === "generativelanguage.googleapis.com") return "google";
+    return customChannelOf(pid, bu) || "other";
+  }
+  var custom = customChannelOf(pid, bu);
+  if (custom) return custom;
+  if (/coding[-_]?plan/.test(pid)) return "coding";
+  if (/^(?:ark[-_]?|volcengine(?:-cn)?[-_]?)?agent[-_]?plan(?:[-_]|$)/.test(pid)) return "plan";
+  if (/^(?:(?:aliyun|bailian|dashscope|qwen)[-_]?)?token[-_]?plan$/.test(pid)) return "tokenplan";
+  if (pid === "deepseek") return "deepseek";
+  if (pid === "dashscope" || pid === "bailian") return "dashscope";
+  if (pid === "openai-response") return "openai";
+  if (pid === "openai" || pid === "anthropic") return pid;
+  if (pid === "gemini" || pid === "google-gemini") return "google";
+  return pid ? "other" : "";
 }
 
 // 三级证据 → 当前渠道。provHint 是本回合 SSE usage 里的 provider_id（若有）
 export function currentChannel(provHint) {
-  var model = getCurrentModel();
   var cands = [
     { pid: provHint || "", src: "usage" },
     { pid: (store.activeLlm && store.activeLlm.providerId) || "", src: "active" }
@@ -65,8 +68,6 @@ export function currentChannel(provHint) {
     var ch = resolveChannel(cands[i].pid, providerBaseUrl(cands[i].pid));
     if (ch) return { channel: ch, provider: cands[i].pid, src: cands[i].src };
   }
-  // 兜底：连 provider 都拿不到时，只在模型名足够明确时才敢判。判不出就留空 → 面板"渠道未识别"，绝不显示金额
-  if (/deepseek/i.test(String(model || ""))) return { channel: "deepseek", provider: "", src: "model" };
   return { channel: "", provider: "", src: "" };
 }
 
@@ -100,10 +101,15 @@ export function refreshActiveLlm(force) {
       .then(function (j) {
         llmFetching = false;
         var llm = j && j.active_llm;
-        if (!llm || (!llm.provider_id && !llm.model)) return;
+        if (!j) return;
+        if (!llm || (!llm.provider_id && !llm.model)) {
+          store.activeLlm = null;
+          try { localStorage.removeItem(ACTIVE_LLM_KEY); } catch (e) { /* ignore */ }
+          return;
+        }
         store.activeLlm = { ts: Date.now(), providerId: llm.provider_id || "", model: llm.model || "" };
         try { localStorage.setItem(ACTIVE_LLM_KEY, JSON.stringify(store.activeLlm)); } catch (e) { /* ignore */ }
-        maybeLoadProviderMap(); // 渠道不能只靠 provider_id 认时才去拉 base_url
+        maybeLoadProviderMap();
         applyBillingRetro();
       })
       .catch(function () { llmFetching = false; });
@@ -115,12 +121,11 @@ export function refreshActiveLlm(force) {
 var mapFetching = false;
 export function maybeLoadProviderMap() {
   if (!store.activeLlm || !store.activeLlm.providerId) return;
-  // provider_id 本身就能定性就不用去拉 base_url；只有"认不出"的自定义 provider 才需要 base_url 佐证
-  var ch0 = resolveChannel(store.activeLlm.providerId, "");
-  if (ch0 === "plan" || ch0 === "deepseek" || ch0 === "coding" || ch0 === "tokenplan" || ch0 === "dashscope") return;
+  // 内置 provider 也允许更换端点，统一复用 24 小时缓存。
   var cached = null;
   try { cached = JSON.parse(localStorage.getItem(PROVIDER_MAP_KEY) || "null"); } catch (e) { /* ignore */ }
-  if (cached && cached.map && cached.ts && Date.now() - cached.ts < PROVIDER_MAP_TTL) {
+  if (cached && cached.map && cached.ts && Date.now() - cached.ts < PROVIDER_MAP_TTL &&
+      Object.hasOwnProperty.call(cached.map, store.activeLlm.providerId.toLowerCase())) {
     store.providerMap = cached.map;
     return;
   }
@@ -132,11 +137,16 @@ export function maybeLoadProviderMap() {
       .then(function (j) {
         mapFetching = false;
         if (!Array.isArray(j)) return;
-        var map = {};
+        var map = Object.create(null);
         for (var i = 0; i < j.length; i++) {
           var p = j[i] || {};
           var key = String(p.id || "").toLowerCase();
-          if (key) map[key] = p.base_url || "";
+          if (!key) continue;
+          if (!p.base_url) { map[key] = ""; continue; }
+          try {
+            var url = new URL(p.base_url);
+            map[key] = url.origin + url.pathname;
+          } catch (e) { map[key] = "invalid"; }
         }
         store.providerMap = map;
         try { localStorage.setItem(PROVIDER_MAP_KEY, JSON.stringify({ ts: Date.now(), map: map })); } catch (e) { /* ignore */ }

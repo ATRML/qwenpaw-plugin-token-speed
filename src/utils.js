@@ -62,9 +62,9 @@ export function creditsToCny(v) {
 // 缓存重计标注（只在套餐渠道显示——缓存重计是套餐计费规则，人民币渠道按缓存价另算）。
 // 实测：套餐缓存命中按全额系数重复计费，大上下文回合 90%+ 的套餐额度来自缓存重计。
 // 旧历史数据渠道名 "afp" 一并认（新代号 "plan"）。
-export function rebillNote(channel, cacheHitTok, model) {
+export function rebillNote(channel, cacheHitTok, model, at) {
   if (channel !== "plan" && channel !== "afp") return "";
-  var c = planCoef(model);
+  var c = planCoef(model, at);
   if (!c || !cacheHitTok || cacheHitTok <= 0) return "";
   var rebill = cacheHitTok * c / 10000;
   if (rebill < 0.05) return "";

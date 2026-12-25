@@ -68,13 +68,9 @@ export function extractUsage(obj) {
     }
     var exact = obj.type === "turn_usage" && usage.estimated !== true;
     if ((pt !== undefined && !count(pt)) || (ct !== undefined && !count(ct))) return null;
-    var hit =
-      typeof usage.cache_read_tokens === "number"
-        ? usage.cache_read_tokens
-        : typeof usage.prompt_cache_hit_tokens === "number"
-          ? usage.prompt_cache_hit_tokens
-          : 0;
-    var mName = usage.model_name || model || "";
+    var hit = [usage.cache_read_tokens, usage.prompt_cache_hit_tokens,
+      usage.prompt_tokens_details?.cached_tokens, usage.input_tokens_details?.cached_tokens].find(count) ?? 0;
+    var mName = [usage.model_name, usage.model, model].find(v => typeof v === "string" && v.trim()) || "";
     // usage 里带的 provider_id 是"本回合真实渠道"的最强证据；后端估算型 usage 这两字段会是空串
     var prov = typeof usage.provider_id === "string" ? usage.provider_id : "";
     if (count(pt) && count(ct)) {
@@ -86,7 +82,12 @@ export function extractUsage(obj) {
     var it = usage.input_tokens,
       ot = usage.output_tokens;
     if (count(it) && count(ot)) {
-      return { generated: ot, total: it + ot, promptTokens: it, completionTokens: ot, cacheHit: 0, model: mName, provider: prov, exact: exact };
+      // Responses 的 input_tokens 已含命中，Anthropic 原生字段则另报读写量。
+      if (count(usage.cache_read_input_tokens) || count(usage.cache_creation_input_tokens)) {
+        hit = count(usage.cache_read_input_tokens) ? usage.cache_read_input_tokens : 0;
+        it += hit + (count(usage.cache_creation_input_tokens) ? usage.cache_creation_input_tokens : 0);
+      }
+      return { generated: ot, total: it + ot, promptTokens: it, completionTokens: ot, cacheHit: Math.min(it, hit), model: mName, provider: prov, exact: exact };
     }
   }
   return null;

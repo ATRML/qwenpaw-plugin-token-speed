@@ -7,7 +7,7 @@ import { pushWin, closeCurrentSeg, measuredSegTokens } from "./state.js";
 import { getSessionId } from "./session.js";
 import { getCurrentModel } from "./model.js";
 import { resolveChannel, providerBaseUrl, currentChannel, refreshActiveLlm } from "./channel.js";
-import { tokenplanEntryFor, tpTier, tpFactor, priceTableFor, isPeakHour, tpNightActive, moneyFields, usdEntryFor, isUsdChannel } from "./pricing.js";
+import { tokenplanEntryFor, tpTier, tpFactor, priceTableFor, isPeakHour, bailianFactor, moneyFields, usdEntryFor, isUsdChannel } from "./pricing.js";
 import { calibrateRatio, estimateTokens } from "./tokens.js";
 import { loadLastResult, saveLastResult } from "./persistence.js";
 import { appendLedger } from "./ledger.js";
@@ -24,14 +24,14 @@ export function channelOf(st) {
 
 // 燃烧率：按当前解码速度，每分钟烧掉多少（credits/min 或 ¥/h）。
 // 只算输出侧——输入是请求时一次性计费，不属于流式期间的"燃烧"。无价表 → null（不猜）。
-export function burnRateOf(channel, model, speed, promptTok) {
+export function burnRateOf(channel, model, speed, promptTok, at = Date.now()) {
   if (!(speed > 0)) return null;
   var ch = String(channel || "");
   if (ch === "tokenplan") {
     var e = tokenplanEntryFor(model);
     if (!e) return null;
     var tier = tpTier(e, promptTok || 0).tier;
-    var f = tpFactor(e, Date.now()).factor;
+    var f = tpFactor(e, at).factor;
     return { value: speed * tier.output / 10000 * 60 * f, unit: "credits/min" };
   }
   if (isUsdChannel(ch)) {
@@ -43,10 +43,10 @@ export function burnRateOf(channel, model, speed, promptTok) {
   var outPrice = null;
   if (ch === "deepseek") {
     var t = priceTableFor(model);
-    if (t) outPrice = (isPeakHour(t) && t.peak ? t.peak : t.offPeak).output;
+    if (t) outPrice = (isPeakHour(t, at) && t.peak ? t.peak : t.offPeak).output;
   } else if (ch === "dashscope") {
-    var de = tokenplanEntryFor(model);
-    if (de) outPrice = tpTier(de, promptTok || 0).tier.output * (de.bailianPeak && tpNightActive(Date.now()) ? de.night : 1);
+    var de = tokenplanEntryFor(model, true);
+    if (de) outPrice = tpTier(de, promptTok || 0).tier.output * bailianFactor(de, at);
   }
   if (outPrice == null) return null;
   return { value: speed * outPrice / 1e6 * 3600, unit: "¥/h" };
@@ -83,14 +83,8 @@ export function runningView(st, opts) {
     cost: _m.cost,
     costUnit: _m.costUnit,
     afp: _m.afp,
-    afpLo: _m.afpLo,
-    afpHi: _m.afpHi,
-    coefRange: _m.coefRange,
-    // TokenPlan 明细 / auto 区间 / 燃烧率（其他渠道 tp=null，UI 判空）
+    // TokenPlan 明细 / 燃烧率（其他渠道 tp=null，UI 判空）
     tp: _m.tp,
-    tpLo: _m.tpLo,
-    tpHi: _m.tpHi,
-    tpRange: _m.tpRange,
     burnRate: burnRateOf(_ch, st.model, _speed, st.promptTokens)
   };
 }
@@ -159,12 +153,8 @@ export function endTurn(status, st, errMsg, endCause) {
     if (_last && _last.model) st.model = _last.model;
   }
   // 计费渠道：usage.provider_id（本回合真值）→ /api/models/active（当前配置）
-  // → 本会话上一回合的记忆 → 模型名兜底（只对 deepseek 名敢下结论）。全拿不到就留空
+  // 不从上轮记录或模型名继承套餐。
   var _ch = currentChannel(st.providerUsage);
-  if (!_ch.channel) {
-    var _pr = loadLastResult(st.__sid);
-    if (_pr && _pr.channel) _ch = { channel: _pr.channel, provider: _pr.provider || "", src: "memory" };
-  }
   st.channel = _ch.channel;
   st.channelSrc = _ch.src || "";
   st.provider = _ch.provider || (store.activeLlm && store.activeLlm.providerId) || "";
@@ -285,13 +275,14 @@ export function endTurn(status, st, errMsg, endCause) {
   var costCompletion = st.finalUsage && st.finalUsage.completionTokens >= 0 && !implausible
     ? st.finalUsage.completionTokens : st.tokenCount + st.toolTokens + (st.replayTokens || 0);
   // 金额口径统一走 moneyFields（渠道决定套餐额度还是人民币，互斥）
-  var _money = moneyFields(st.channel, st.model, st.promptTokens, costCompletion, st.cacheHitTokens);
+  var finishedAt = Date.now();
+  var _money = moneyFields(st.channel, st.model, st.promptTokens, costCompletion, st.cacheHitTokens, finishedAt);
   st.lastResult = {
-    ts: Date.now(),
+    ts: finishedAt,
     ttft: st.attached ? 0 : st.ttft, // 中途接入的首字是回放首包，无意义
     tokens: st.tokenCount,
     outputTokens: costCompletion,
-    tokenSource: st.finalUsage && !implausible ? "usage" : "estimate",
+    tokenSource: st.finalUsage?.exact && !implausible ? "usage" : "estimate",
     messageId: st.messageId || "",
     originKnown: st.originKnown,
     snapshotFallback: st.snapshotFallback,
@@ -316,16 +307,9 @@ export function endTurn(status, st, errMsg, endCause) {
     provider: st.provider || _money.provider,
     coefMissing: _money.coefMissing,
     priceMissing: _money.priceMissing,
-    // 路由别名（ark-code-latest）只给区间
     aliasModel: _money.aliasModel,
-    afpLo: _money.afpLo,
-    afpHi: _money.afpHi,
-    coefRange: _money.coefRange,
-    // TokenPlan credits 三分量明细 / auto 参考区间（其他渠道为 null）
+    // TokenPlan credits 三分量明细（其他渠道为 null）
     tp: _money.tp,
-    tpLo: _money.tpLo,
-    tpHi: _money.tpHi,
-    tpRange: _money.tpRange,
     errMsg: st.errMsg || "",
     endCause: st.endCause || "",
     model: st.model,

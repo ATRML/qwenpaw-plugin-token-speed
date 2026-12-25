@@ -248,30 +248,34 @@ export function hydrateChatHistory(sid, data) {
   var end = Date.parse(meta.finished_at || meta.timestamp || "");
   // The history adapter regenerates display message IDs on every fetch. Use
   // the stable backend turn key or exact counts plus the backend finish time.
-  var turnKey = meta.original_id || message.id;
+  var turnKey = meta.original_id || (isFinite(end) ? "time:" + end + ":" + usage.total : message.id);
   var sameMeasuredTurn = previous && !previous.historyOnly && previous.outputTokens === usage.generated
     && previous.total === usage.total && (previous.turnKey === turnKey || Math.abs(previous.ts - end) < 2000);
   if (sameMeasuredTurn) {
+    var oldKey = previous.turnKey || previous.messageId || "ts:" + previous.ts;
     previous.turnKey = turnKey;
+    appendLedger(sid, previous, oldKey);
     saveLastResult(sid, previous);
     return;
   }
   var startMeta = lastUser >= 0 ? messages[lastUser].metadata || {} : {};
   var start = Date.parse(startMeta.timestamp || "");
   if (previous && previous.messageId && end && previous.ts > end + 2000) return;
-  var channel = currentChannel(usage.provider);
-  var money = moneyFields(channel.channel, usage.model, usage.promptTokens, usage.generated, usage.cacheHit);
+  // 历史记录没有 provider 时，不借用今天的订阅或当前模型配置。
+  var channel = usage.provider ? currentChannel(usage.provider) : { channel: "" };
+  var finishedAt = isFinite(end) ? end : Date.now();
+  var money = moneyFields(channel.channel, usage.model, usage.promptTokens, usage.generated, usage.cacheHit, finishedAt);
   var turnState = startMeta.metadata && startMeta.metadata.qwenpaw_turn_state;
   var aborted = /abort|cancel|stop/i.test(String((turnState && turnState.status) || ""));
   var result = {
-    ts: isFinite(end) ? end : Date.now(), messageId: message.id, turnKey: turnKey, historyOnly: true,
-    tokenSource: "usage", outputTokens: usage.generated, tokens: usage.generated, toolTokens: 0,
+    ts: finishedAt, messageId: message.id, turnKey: turnKey, historyOnly: true,
+    tokenSource: usage.exact ? "usage" : "estimate", outputTokens: usage.generated, tokens: usage.generated, toolTokens: 0,
     total: usage.total, promptTokens: usage.promptTokens, costTokens: usage.generated,
     cacheHit: usage.cacheHit, cacheMiss: Math.max(0, usage.promptTokens - usage.cacheHit),
     model: usage.model, provider: usage.provider, channel: channel.channel, channelSrc: "usage",
     cost: money.cost, costUnit: money.costUnit, afp: money.afp, coefMissing: money.coefMissing, priceMissing: money.priceMissing,
-    aliasModel: money.aliasModel, coefRange: money.coefRange, afpLo: money.afpLo, afpHi: money.afpHi,
-    tp: money.tp, tpLo: money.tpLo, tpHi: money.tpHi, tpRange: money.tpRange,
+    aliasModel: money.aliasModel,
+    tp: money.tp,
     status: aborted ? "abort" : DONE, endCause: aborted ? "user_stop" : "history", errMsg: "",
     ttft: 0, seconds: isFinite(start) && isFinite(end) && end >= start ? (end - start) / 1000 : 0,
     secondsKnown: isFinite(start) && isFinite(end) && end >= start,
@@ -306,14 +310,12 @@ export function applyBillingRetro(force) {
     });
     var sid2 = getSessionId();
     var r = loadLastResult(sid2);
-    if (!r || typeof r !== "object") return;
+    if (!r || typeof r !== "object" || !r.provider) return;
     // Re-price a known historical provider using that provider's own evidence.
     // A current settings change must not turn an unrelated vendor into AFP or
     // DeepSeek just because the historical channel was previously unknown.
-    if (r.provider) {
-      cur = {channel: resolveChannel(r.provider, providerBaseUrl(r.provider)), provider: r.provider,
-        src: r.channelSrc === "usage" ? "usage" : "memory"};
-    }
+    cur = {channel: resolveChannel(r.provider, providerBaseUrl(r.provider)), provider: r.provider,
+      src: r.channelSrc === "usage" ? "usage" : "memory"};
     if (!cur.channel) return;
     var stronger = channelRank(cur.src) > channelRank(r.channelSrc);
     // force：providerMap（base_url 证据）刚到位时允许升级，但只允许从"其他渠道/未识别"升上来
@@ -322,14 +324,7 @@ export function applyBillingRetro(force) {
     if (!stronger && !upgraded) return;
     var pt = r.promptTokens != null ? r.promptTokens : (r.cacheHit || 0) + (r.cacheMiss || 0);
     var ct = r.costTokens != null ? r.costTokens : r.tokens;
-    var money = moneyFields(cur.channel, r.model, pt, ct, r.cacheHit || 0);
-    // credits breakdown / discount / auto-range participate in the change signature too
-    function tpSig(x) { return x.tp ? x.tp.credits + ":" + x.tp.factor : x.tpRange ? "r:" + x.tpLo + ":" + x.tpHi : "n"; }
-    var before = [r.cost == null ? "n" : r.cost, r.afp == null ? "n" : r.afp, r.channel || "",
-      r.afpLo == null ? "n" : r.afpLo, r.afpHi == null ? "n" : r.afpHi, tpSig(r)].join("|");
-    var after = [money.cost == null ? "n" : money.cost, money.afp == null ? "n" : money.afp, money.channel,
-      money.afpLo == null ? "n" : money.afpLo, money.afpHi == null ? "n" : money.afpHi, tpSig(money)].join("|");
-    if (before === after) return;
+    var money = moneyFields(cur.channel, r.model, pt, ct, r.cacheHit || 0, r.ts);
     r.cost = money.cost;
     r.afp = money.afp;
     r.channel = money.channel;
@@ -338,11 +333,8 @@ export function applyBillingRetro(force) {
     r.coefMissing = money.coefMissing;
     r.priceMissing = money.priceMissing;
     r.aliasModel = money.aliasModel;
-    r.afpLo = money.afpLo;
-    r.afpHi = money.afpHi;
     r.costUnit = money.costUnit;
-    r.coefRange = money.coefRange;
-    r.tp = money.tp; r.tpLo = money.tpLo; r.tpHi = money.tpHi; r.tpRange = money.tpRange;
+    r.tp = money.tp;
     saveLastResult(sid2, r);
     appendLedger(sid2, r); // keep the ledger amount in sync after retroactive re-pricing
     renderer.refreshBarContent();

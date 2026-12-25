@@ -50,7 +50,10 @@ export var styles = `
     #qp-token-speed-detail .qp-d-close { display:grid; place-items:center; width:30px; height:30px; border:1px solid #ffffff12; border-radius:9px; background:#ffffff05; color:#aebbd1; cursor:pointer; font-size:16px; line-height:1; }
     #qp-token-speed-detail .qp-d-close:hover { color:white; background:#ffffff14; }
     #qp-token-speed-detail button:focus-visible, #qp-token-speed-detail select:focus-visible { outline:2px solid var(--qp-mint); outline-offset:2px; }
-    /* hero 三卡：速度 / 输出 / 计费 */
+    /* 无价目时速度和输出平分整行。 */
+    @media (min-width: 641px) {
+      #qp-token-speed-detail .qp-d-hero.compact { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
     #qp-token-speed-detail .qp-d-hero { display:grid; grid-template-columns:1.15fr 1fr 1.1fr; gap:10px; margin-bottom:12px; }
     #qp-token-speed-detail .qp-d-card { padding:16px 16px 13px; background:#ffffff04; border:1px solid #ffffff12; border-radius:15px; min-width:0; }
     #qp-token-speed-detail .qp-d-card.speed { background:linear-gradient(125deg,#2a5a5245,#1d324215); border-color:#7fe7c436; }

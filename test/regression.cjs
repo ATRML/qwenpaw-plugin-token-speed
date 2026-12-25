@@ -428,14 +428,13 @@ test('TokenPlan 预览期：qwen4-max-preview 2 折，夜间再 4 折（官方�
   assert.ok(Math.abs(after.credits - base) < 1e-9, 'after got ' + after.credits);
   assert.equal(d.assumedBase, true);
   // 长名优先：qwen4-max-preview 不被 qwen4-max 条目截胡
-  assert.equal(a.tokenplanEntryFor('qwen4-max-preview').assumedBase, true);
+  assert.equal(after.assumedBase, false);
   assert.equal(a.tokenplanEntryFor('qwen4-max').assumedBase, undefined);
 });
-test('TokenPlan auto 路由：给全表参考区间，不假装精确；未入表模型不算钱', () => {
+test('TokenPlan auto 路由：路由未定时隐藏费用；未入表模型不算钱', () => {
   const h = harness(); const a = h.a;
   assert.equal(a.calcTokenPlan('auto', 1000, 200, 0, DAY_T), null);
-  const rg = a.calcTokenPlanRange('auto', 1000, 200, 0, DAY_T);
-  assert.ok(rg && rg.lo > 0 && rg.hi > rg.lo);
+  assert.equal(a.costChipHtml(a.moneyFields('tokenplan', 'auto', 1000, 200, 0)), '');
   assert.equal(a.calcTokenPlan('qwen-image-3.0', 1000, 200, 0, DAY_T), null); // 图像模型不在文本价表
   const m = a.moneyFields('tokenplan', 'qwen-image-3.0', 1000, 200, 0);
   assert.equal(m.cost, null); assert.equal(m.priceMissing, true); assert.equal(m.costUnit, 'credits');
@@ -632,6 +631,135 @@ test('USD 覆盖层：用户条目前置优先命中；坏 tiers 整份忽略不
   assert.equal(h2.a.calcUsd('openai', 'bad-gpt', 100, 100, 0), null);
   assert.ok(h2.a.calcUsd('openai', 'gpt-4o', 1000, 200, 0) != null);
 });
+// 2.2.0，日期使用北京时间输入，固定在活动边界两侧。
+const bj = iso => Date.parse(iso + '+08:00');
+const closeTo = (v, expected) => assert.ok(typeof v === 'number' && Math.abs(v - expected) < 1e-9, v + ' != ' + expected);
+test('真实 provider 标识和端点证据：套餐、国际站、转售及按量隔离', () => {
+  const {resolveChannel: ch} = harness().a;
+  assert.equal(ch('volcengine-cn-agentplan',''), 'plan');
+  assert.equal(ch('custom','https://ark.cn-beijing.volces.com/api/plan/v3'), 'plan');
+  assert.equal(ch('aliyun-tokenplan',''), 'tokenplan');
+  assert.equal(ch('mimo-tokenplan',''), 'other');
+  assert.equal(ch('mimo-tokenplan','https://token-plan-cn.xiaomimimo.com/v1'), 'other');
+  assert.equal(ch('aliyun-tokenplan-intl','https://token-plan.ap-southeast-1.maas.aliyuncs.com/v1'), 'other');
+  assert.equal(ch('bailian','https://other.cn-beijing.maas.aliyuncs.com/v1'), 'other');
+  assert.equal(ch('aliyun-tokenplan','https://dashscope.aliyuncs.com/v1'), 'dashscope');
+  assert.equal(ch('deepseek','https://api.openai.com/v1'), 'openai');
+  assert.equal(ch('openai','https://api.openai.com.example.org/v1'), 'other');
+  assert.equal(ch('openai-chatgpt','https://api.openai.com/v1'), 'other');
+});
+test('方舟个人版活动起止与长期折扣，冲突项不报价', () => {
+  const a = harness().a;
+  const price = (m,t='2026-12-25T09:00') => a.moneyFields('plan',m,8000,2000,0,bj(t)).afp;
+  assert.equal(price('deepseek-v4.1-flash'),0.75);
+  assert.equal(price('deepseek-v4.1-flash-economy'),0.6);
+  assert.equal(price('deepseek-v4.1-flash-1214','2027-02-01T00:00'),1.25);
+  assert.equal(price('glm-5.4','2027-01-31T23:59:59'),3.6);
+  assert.equal(price('glm-5.4','2027-02-01T00:00'),4.5);
+  assert.equal(price('kimi-k3.1-pro'),3.5);
+  assert.equal(price('kimi-k3.2-flash'),0.75);
+  assert.equal(price('kimi-k3.2-flash','2027-01-06T00:00'),1);
+  assert.equal(price('doubao-seed-2.2-turbo'),2);
+  assert.equal(price('minimax-m4'),null);
+  assert.equal(price('ark-code-latest [1M]','2027-03-31T23:59:59'),0.5);
+  assert.equal(price('auto','2027-04-01T00:00'),null);
+});
+test('北京峰谷边界、周末补班、放假及三渠道实时费率一致', () => {
+  const a = harness().a;
+  for(const [when,busy] of [['08:59',false],['09:00',true],['11:59',true],['12:00',false],
+    ['13:59',false],['14:00',true],['17:59',true],['18:00',false],['20:00',false],
+    ['2027-01-01T10:00',false],['2027-01-31T10:00',false],['2027-02-08T10:00',false]]) {
+    const at=bj(when.includes('T')?when:'2026-12-25T'+when);
+    for(const ch of ['tokenplan','dashscope','deepseek']) {
+      const m='deepseek-v4.1-flash-1214', f=busy?1:0.5;
+      const money=a.moneyFields(ch,m,10000,1000,8000,at);
+      closeTo(money.cost,12320*f/(ch==='tokenplan'?1e4:1e6));
+      closeTo(a.burnRateOf(ch,m,100,10000,at).value,(ch==='tokenplan'?4.8:2.88)*f);
+    }
+  }
+});
+test('DeepSeek Pro 直连与百炼分开计价，未核实的缓存单价不补猜', () => {
+  const a=harness().a;
+  closeTo(a.moneyFields('deepseek','deepseek-v4-pro',10000,1000,8000,BUSY_T).cost,0.0474);
+  closeTo(a.calcDashscope('deepseek-v4-pro-0813',10000,1000,8000,BUSY_T),0.0522);
+  assert.equal(a.calcDashscope('deepseek-v4-pro',10000,1000,8000,BUSY_T),null);
+  closeTo(a.calcDashscope('deepseek-v4-pro',10000,1000,0,NIGHT_T),0.144);
+  assert.equal(a.moneyFields('deepseek','other-flash',100,100,0).cost,null);
+});
+test('百炼 Qwen4 旧别名下线到分钟，夜间不再打折', () => {
+  const a=harness().a, m='qwen4-max-preview';
+  closeTo(a.calcTokenPlan(m,1000,200,0,bj('2026-11-25T09:59')).credits,0.32);
+  for(const t of ['2026-11-25T10:00','2026-12-25T23:15']) {
+    const r=a.calcTokenPlan(m,1000,200,0,bj(t));
+    closeTo(r.credits,1.6); assert.equal(r.factorNote,''); assert.equal(r.assumedBase,false);
+  }
+});
+test('百炼新型号、缓存单价和按量专属型号', () => {
+  const a=harness().a;
+  closeTo(a.calcTokenPlan('qwen4-35b-a3b',10000,1000,8000,DAY_T).credits,0.336);
+  closeTo(a.calcTokenPlan('qwen3.8-flash',10000,0,10000,NIGHT_T).credits,0.04);
+  closeTo(a.calcTokenPlan('glm-5.4',10000,1000,8000,DAY_T).credits,6);
+  closeTo(a.calcDashscope('glm-5.3-prime',10000,0,0,DAY_T),0.16);
+  assert.equal(a.calcTokenPlan('glm-5.3-prime',10000,0,0,DAY_T),null);
+  assert.equal(a.calcTokenPlan('glm-5.3-flash',10000,0,0,DAY_T),null);
+});
+test('美元标准价精确型号、快照与 272K 边界', () => {
+  const a=harness().a;
+  closeTo(a.calcUsd('openai','gpt-5.4-mini-2026-03-17',10000,1000,8000),0.0066);
+  closeTo(a.calcUsd('openai','gpt-5.5',272001,1000,200000),0.96501);
+  closeTo(a.calcUsd('openai','gpt-6.3-astra',10000,1000,8000),0.0592);
+  closeTo(a.calcUsd('anthropic','claude-opus-5-6',10000,1000,8000),0.0296);
+  closeTo(a.calcUsd('anthropic','claude-sonnet-5.6',10000,1000,8000),0.0148);
+  closeTo(a.calcUsd('google','models/gemini-4-neon',10000,1000,8000),0.0222);
+  for (const m of ['gpt-5.99','gpt-5.4-unknown','o3-other']) assert.equal(a.calcUsd('openai',m,1000,100,0),null);
+  assert.equal(a.calcUsd('anthropic','claude-opus-99',1000,100,0),null);
+});
+test('嵌套缓存字段与原生分开报告的输入，零值优先', () => {
+  const a=harness().a;
+  const read=u=>a.extractUsage({type:'turn_usage',usage:u});
+  const u={...usage(40),model:'qwen4-max',prompt_tokens_details:{cached_tokens:90}};
+  assert.equal(read(u).cacheHit,90); assert.equal(read(u).model,u.model);
+  assert.equal(read({...u,cache_read_tokens:0}).cacheHit,0);
+  assert.equal(read({input_tokens:100,output_tokens:40,input_tokens_details:{cached_tokens:70}}).cacheHit,70);
+  const x=read({input_tokens:10,output_tokens:40,cache_read_input_tokens:80,cache_creation_input_tokens:10});
+  assert.equal(x.promptTokens,100); assert.equal(x.total,140); assert.equal(x.cacheHit,80);
+});
+test('恢复历史按完成时间，同一消息换 ID 不重复入账，无渠道不借用当前套餐', () => {
+  const a=harness().a;
+  a.setChannelConfig({providerId:'aliyun-tokenplan'});
+  function restore(sid,id,provider_id) {
+    const u={...usage(200,1000),model_name:'qwen3.8-max',provider_id};
+    a.hydrateHistory(sid,{messages:[{role:'assistant',id,metadata:{finished_at:'2026-12-24T14:00:00Z',qwenpaw_turn_usage:{usage:u}}}]});
+    return a.loadLastResult(sid);
+  }
+  closeTo(restore('s','display-1','aliyun-tokenplan').cost,0.768);
+  closeTo(restore('s','display-2','aliyun-tokenplan').cost,0.768);
+  assert.equal(a.loadLedger().length,1);
+  assert.equal(restore('chat-alpha','display-3','').cost,null);
+  a.applyBillingRetro(true); assert.equal(a.loadLastResult('chat-alpha').cost,null);
+});
+test('混合账本和已开启摊销时，非百炼套餐面板无套餐入口，无价时只显示用量', () => {
+  const a=harness({qp_token_speed_amort_on:'1',qp_token_speed_tp_tier:'pro'}).a;
+  const base={ts:Date.now(),status:'done',segments:[],outputTokens:50,promptTokens:120,tokenSource:'usage',genSpeed:10};
+  a.appendLedger('s',{...base,channel:'tokenplan',cost:1,model:'private-plan-model',costUnit:'credits'});
+  for (const [ch,m] of [['openai','gpt-4o'],['plan','glm-5.4'],['deepseek','deepseek-flash'],['dashscope','qwen4-max'],['other','local']]) {
+    const r={...base,model:m,...a.moneyFields(ch,m,120,50,0)};
+    a.appendLedger(ch,r);
+    const html=a.buildDetailHead(r);
+    assert.doesNotMatch(html,/token plan|credits|摊销|qp-tp-|private-plan-model/i);
+    if(ch==='other') assert.doesNotMatch(html,/计费|无价表|未识别|qp-d-card bill|套餐|今日消耗/);
+    else assert.ok(html.includes('1 回合'));
+  }
+});
+test('自定义套餐入账与无效覆盖层保护', () => {
+  const a=harness({qp_token_speed_pricing:JSON.stringify({alias:{keys:['my-auto']},generic:{models:[{channel:'test',keys:['x'],coef:2}]},tokenplan:{models:[{keys:['qwen4-max'],tiers:[{input:-1,output:4}]}]}})}).a;
+  const m=a.moneyFields('test','x',5000,5000,0);
+  a.appendLedger('s',{...m,outputTokens:5000,ts:Date.now(),model:'x'});
+  assert.equal(a.ledgerToday().plan,2);
+  assert.equal(a.moneyFields('plan','my-auto',9000,1000,0,DAY_T).afp,0.5);
+  assert.equal(a.calcTokenPlan('qwen4-max',10000,0,0,DAY_T).credits,10);
+});
+
 (async()=>{
   let failed=0;
   for(const [name,fn] of tests) {try{await fn();console.log('PASS '+name);}catch(e){failed++;console.log('FAIL '+name+' :: '+e.message);}}

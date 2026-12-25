@@ -11,7 +11,7 @@ import { patchFetch, monitorStream, finishAbnormal, hydrateChatHistory, applyBil
 import { extractUsage, ratioFor } from "../src/tokens.js";
 import { resolveChannel } from "../src/channel.js";
 import {
-  calcTokenPlan, calcTokenPlanRange, tokenplanEntryFor, tpNightActive, beijingHour, calcDashscope, moneyFields,
+  calcTokenPlan, tokenplanEntryFor, tpNightActive, beijingHour, calcDashscope, moneyFields,
   calcUsd, usdEntryFor, isUsdChannel, costUnitFor, channelHasPriceTable
 } from "../src/pricing.js";
 import { PRICING, TP_PLANS } from "../src/pricing-data.js";
@@ -38,7 +38,7 @@ window.testApi = {
   applyBillingRetro,
   setChannelConfig: function (config, map) { store.activeLlm = config; store.providerMap = map || {}; },
   maintain: maintainStream,
-  resolveChannel, calcTokenPlan, calcTokenPlanRange, tokenplanEntryFor, tpNightActive, beijingHour,
+  resolveChannel, calcTokenPlan, tokenplanEntryFor, tpNightActive, beijingHour,
   calcDashscope, moneyFields, burnRateOf, PRICING, TP_PLANS,
   calcUsd, usdEntryFor, isUsdChannel, costUnitFor, channelHasPriceTable,
   appendLedger, ledgerToday, loadLedger, saveLastResult, loadLastResult,
